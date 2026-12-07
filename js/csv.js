@@ -16,10 +16,15 @@ export function parseCSV(text) {
   return rows.filter(r => r.some(x => x.trim() !== ''));
 }
 export const CSV_COLS = ['id', 'label', 'value_display', 'value_m', 'kind', 'mode', 'unit', 'reference', 'tags', 'notes', 'favorite', 'source', 'createdAt', 'updatedAt'];
-export function toCSV(measurements, unit = 'ftin', bom = true, ftDigits) {
+export function toCSV(measurements, unit = 'ftin', bom = true, ftDigits, estimates) {
   const lines = [CSV_COLS.join(',')];
   const opt = ftDigits == null ? undefined : { ftDigits };
   for (const m of measurements) lines.push([m.id, m.label, formatValue(m, unit, opt), m.value, m.kind, m.mode, m.unit, m.reference, (m.tags || []).join(';'), m.notes, m.favorite ? 1 : 0, m.source, m.createdAt, m.updatedAt].map(csvEscape).join(','));
+  if (estimates?.length) {
+    lines.push('');
+    lines.push(['section', 'room', 'result'].join(','));
+    for (const e of estimates) lines.push(['estimate', e.room, e.result].map(csvEscape).join(','));
+  }
   return (bom ? '\uFEFF' : '') + lines.join('\r\n') + '\r\n';
 }
 /** Parse pasted text or CSV into draft measurements + errors. Never throws. */
@@ -33,6 +38,8 @@ export function parseImport(text, { defaultUnit = 'ft', source } = {}) {
     const col = (...n) => head.findIndex(h => n.includes(h));
     const ci = { label: col('label', 'name'), val: col('value_m'), disp: col('value_display', 'value', 'measurement'), mode: col('mode'), kind: col('kind'), ref: col('reference', 'ref'), tags: col('tags'), notes: col('notes') };
     rows.forEach((r, i) => {
+      if (!r.some(c => String(c || '').trim())) return;
+      if (/^(estimate|section)$/i.test((r[0] || '').trim())) return;
       const g = k => (ci[k] >= 0 ? (r[ci[k]] || '').trim() : '');
       let meters, unit; const kind = g('kind') || 'length';
       if (g('val') !== '' && !isNaN(+g('val'))) { meters = +g('val'); unit = 'm'; }

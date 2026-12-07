@@ -12,6 +12,8 @@ import { applyAreaFrame, applyReading, backStep, gotoStep, loadCapture, measurem
 import { checkPlausible, checkReshoot, crossCheck, readingWarnings, roomWarnings } from './sanity.js';
 import { APP_VERSION, appVersionLabel, updateHint } from './version.js';
 import { toCSV, parseImport } from './csv.js';
+import { estimateRoom, DOOR_W_M, DOOR_H_M, WINDOW_W_M, WINDOW_H_M, DEFAULT_COATS, DEFAULT_COVERAGE_SQFT, DEFAULT_WASTE, TILE_WASTE } from './estimate.js';
+import { askGrok, clearGrokKey, grokBrief, loadGrokKey, saveGrokKey } from './grok.js';
 import { TEMPLATES } from './templates.js';
 
 let db = load();
@@ -66,7 +68,7 @@ async function confirmBox(msg, label = 'Delete') { return !!(await modal('Confir
 const routes = [
   [/^#?\/?$/, viewProjects], [/^#\/p\/([\w-]+)$/, viewProject], [/^#\/report\/([\w-]+)(?:\/(detailed))?$/, viewReport],
   [/^#\/plan\/([\w-]+)$/, id => import('./sketch.js').then(m => m.viewPlan(ctx, app, id))], [/^#\/compare(?:\?(.*))?$/, viewCompare], [/^#\/ble$/, viewBLE],
-  [/^#\/search$/, viewSearch], [/^#\/calc$/, viewCalc], [/^#\/settings$/, viewSettings], [/^#\/audit$/, viewAudit], [/^#\/live$/, viewLive], [/^#\/capture(?:\?(.*))?$/, viewCapture],
+  [/^#\/search$/, viewSearch], [/^#\/calc$/, viewCalc], [/^#\/settings$/, viewSettings], [/^#\/audit$/, viewAudit], [/^#\/live$/, viewLive], [/^#\/capture(?:\?(.*))?$/, viewCapture], [/^#\/estimate\/([\w-]+)$/, viewEstimate],
 ];
 function render() {
   applySettings();
@@ -150,13 +152,14 @@ function viewProject(id) {
   const nRooms = db.rooms.filter(r => r.projectId === id).length;
   app.innerHTML = `<div class="row"><h1>${esc(p.name)}</h1><button class="star fix ${p.favorite ? 'on' : ''}" id="pfav">★</button></div>
   ${p.description ? `<p class="s">${esc(p.description)}</p>` : ''}
-  <div class="row no-print"><button class="primary" id="add">＋ Add</button><button id="imp">Paste / CSV</button><button id="roomCap">Measure a room</button><button id="more">Project ⋯</button></div>
+  <div class="row no-print"><button class="primary" id="add">＋ Add</button><button id="imp">Paste / CSV</button><button id="roomCap">Measure a room</button><button id="est">Materials</button><button id="more">Project ⋯</button></div>
   ${db.rooms.some(r => r.projectId === id && r.capture) ? `<p class="s">Captured rooms: ${db.rooms.filter(r => r.projectId === id && r.capture).map(r => `<a href="#/capture?room=${r.id}">${esc(r.name)}</a>`).join(' · ')}</p>` : ''}
   <nav class="tabs no-print">${[['m', `Readings (${all.length})`], ['plan', `Plan (${nRooms})`], ['ph', 'Photos & voice'], ['form', 'Form'], ['calc', 'Calcs']].map(([k, l]) => `<button class="chip ${k === tab ? 'primary' : ''}" data-tab="${k}">${l}</button>`).join('')}</nav>
   <div id="tabBody">${tab === 'm' ? `${filterBar(f, tags)}<div id="mlist"></div>` : ''}</div><button class="primary fab" id="fab" aria-label="Add measurement">＋</button>`;
   app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { if (b.dataset.tab === 'plan') { location.hash = `#/plan/${id}`; return; } sessionStorage.setItem('ml.tab.' + id, b.dataset.tab); render(); });
   $('#add').onclick = $('#fab').onclick = () => editMeasurement(null, id);
   $('#roomCap').onclick = () => { location.hash = `#/capture?project=${id}`; };
+  $('#est').onclick = () => { location.hash = `#/estimate/${id}`; };
   $('#imp').onclick = () => importDlg(id);
   $('#pfav').onclick = () => { p.favorite = !p.favorite; persist(); render(); };
   $('#more').onclick = () => projectMenu(p);
@@ -209,7 +212,11 @@ async function projectMenu(p) {
    <button value="plan">Room plan / floor plan</button><button value="share">Share / save project file (.json)</button>
    <button value="rename">Rename / edit</button><button value="arch">${p.archived ? 'Unarchive' : 'Archive'}</button><button value="del" class="danger">Delete project</button></div>`, []);
   if (!r) return; const a = r.action;
-  if (a === 'csv') { download(`${slug(p.name)}_${stamp()}.csv`, toCSV(measOf(p.id), unit(), true, ftDigits()), 'text/csv;charset=utf-8'); log(db, 'export', 'project', p.id, 'Exported CSV', p.id); persist(); }
+  if (a === 'csv') {
+    const estimates = db.calcs.filter(c => c.projectId === p.id && c.type === 'estimate').map(c => ({ room: c.title, result: c.result }));
+    download(`${slug(p.name)}_${stamp()}.csv`, toCSV(measOf(p.id), unit(), true, ftDigits(), estimates), 'text/csv;charset=utf-8');
+    log(db, 'export', 'project', p.id, 'Exported CSV', p.id); persist();
+  }
   if (a === 'report') location.hash = `#/report/${p.id}`;
   if (a === 'reportd') location.hash = `#/report/${p.id}/detailed`;
   if (a === 'plan') location.hash = `#/plan/${p.id}`;
@@ -926,6 +933,126 @@ function handleMeterEvent(e) {
   paintOpenScreen();
 }
 
+// ---------- Materials estimate ----------
+function openingsFromRoom(room) {
+  const steps = room?.capture?.steps || [];
+  const grouped = new Map();
+  for (const s of steps) {
+    if (!s.opening || s.value == null) continue;
+    const id = `${s.opening}:${s.n}`;
+    const row = grouped.get(id) || { type: s.opening };
+    if (s.role === 'opening-width') row.widthM = s.value;
+    if (s.role === 'opening-height') row.heightM = s.value;
+    grouped.set(id, row);
+  }
+  const doors = [], windows = [];
+  for (const o of grouped.values()) {
+    if (!(o.widthM > 0) || !(o.heightM > 0)) continue;
+    (o.type === 'window' ? windows : doors).push({ widthM: o.widthM, heightM: o.heightM });
+  }
+  if (!doors.length && !windows.length && room?.openings?.length) {
+    for (const o of room.openings) {
+      if (!(o.width > 0) || !(o.height > 0)) continue;
+      (o.type === 'window' ? windows : doors).push({ widthM: o.width, heightM: o.height });
+    }
+  }
+  return { doors, windows };
+}
+function viewEstimate(projectId) {
+  const p = proj(projectId); if (!p) { app.innerHTML = `<p class="empty">Project not found. <a href="#/">Back</a></p>`; return; }
+  const rooms = db.rooms.filter(r => r.projectId === projectId);
+  const lenField = (id, label, meters) => `<div><label>${label}</label><input id="${id}" value="${esc(meters ? fl(meters) : '')}" inputmode="decimal"></div>`;
+  app.innerHTML = `<p class="s"><a href="#/p/${projectId}">← ${esc(p.name)}</a></p><h1>Materials</h1>
+   <p class="s">Works offline. Ask Grok is optional and sends only this estimate.</p>
+   <label>Room</label><select id="estRoom"><option value="">Type the size</option>${rooms.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select>
+   <div class="grid2">${lenField('eL', 'Length', null)}${lenField('eW', 'Width', null)}${lenField('eH', 'Height', null)}</div>
+   <div class="grid2"><div><label>Doors</label><input id="eDoors" type="number" min="0" value="0"></div><div><label>Windows</label><input id="eWins" type="number" min="0" value="0"></div>
+    ${lenField('eDW', 'Door width', DOOR_W_M)}${lenField('eDH', 'Door height', DOOR_H_M)}${lenField('eWW', 'Window width', WINDOW_W_M)}${lenField('eWH', 'Window height', WINDOW_H_M)}</div>
+   <p class="s" id="eOpenNote"></p>
+   <div class="grid2"><div><label>Paint coats</label><input id="eCoats" type="number" min="1" value="${DEFAULT_COATS}"></div>
+    <div><label>Coverage (sq ft / gallon)</label><input id="eCover" type="number" min="1" value="${DEFAULT_COVERAGE_SQFT}"></div>
+    <div><label>Round paint up to</label><select id="eRound"><option value="quart">Quart</option><option value="gallon">Gallon</option></select></div>
+    <div><label>Drywall sheet</label><select id="eSheet"><option value="4x8">4×8</option><option value="4x12">4×12</option></select></div>
+    <div><label>Drywall waste %</label><input id="eWaste" type="number" min="0" value="${DEFAULT_WASTE * 100}"></div>
+    <div><label>Flooring waste</label><select id="eFlWaste"><option value="${DEFAULT_WASTE}">10% straight</option><option value="${TILE_WASTE}">15% diagonal or tile</option></select></div>
+    <div><label>Box coverage (sq ft, optional)</label><input id="eBox" type="number" min="0" placeholder="20"></div></div>
+   <p><label><input id="eCeil" type="checkbox"> Paint the ceiling</label></p>
+   <p><label><input id="eDwCeil" type="checkbox"> Drywall the ceiling</label></p>
+   <div id="estOut"></div>
+   <button class="primary" id="estSave">Save to project</button>
+   <h2>Ask Grok</h2>
+   <label>Question (optional)</label><textarea id="eQ" placeholder="What else do I need to tile this bathroom?"></textarea>
+   <button id="eAsk" ${loadGrokKey() ? '' : 'disabled'}>Ask Grok</button>
+   <p class="s" id="eAskHint">${loadGrokKey() ? '' : 'Add an xAI key in Settings to ask Grok.'}</p>
+   <div id="eReply"></div>`;
+  const measured = new Map();
+  const lenOf = id => { const p = parseLength($('#' + id).value, unit() === 'ftin' ? 'ft' : unit()); return p ? p.meters : 0; };
+  const numOf = (id, fallback) => { const n = +$('#' + id).value; return Number.isFinite(n) ? n : fallback; };
+  const current = () => {
+    const id = $('#estRoom').value;
+    const known = measured.get(id) || { doors: [], windows: [] };
+    return estimateRoom({
+      lengthM: lenOf('eL'), widthM: lenOf('eW'), heightM: lenOf('eH'),
+      doorCount: numOf('eDoors', 0), windowCount: numOf('eWins', 0),
+      doors: known.doors, windows: known.windows,
+      doorWidthM: lenOf('eDW'), doorHeightM: lenOf('eDH'), windowWidthM: lenOf('eWW'), windowHeightM: lenOf('eWH'),
+      coats: numOf('eCoats', DEFAULT_COATS), coverageSqFtPerGal: numOf('eCover', DEFAULT_COVERAGE_SQFT),
+      ceiling: $('#eCeil').checked, roundTo: $('#eRound').value,
+      sheet: $('#eSheet').value, waste: numOf('eWaste', 10) / 100, drywallCeiling: $('#eDwCeil').checked,
+      flooringWaste: +$('#eFlWaste').value, boxSqFt: numOf('eBox', 0) || null,
+    });
+  };
+  const draw = () => {
+    const est = current();
+    const area = m2 => formatArea(m2, unit(), disp());
+    $('#estOut').innerHTML = `<div class="card"><p>Net walls ${area(est.geometry.netWallM2)} · floor ${area(est.geometry.floorM2)} · openings ${area(est.geometry.openingM2)}</p>
+     <p><b>Paint</b> ${est.paint.gallons.toFixed(3)} gal (${est.paint.exactGallons.toFixed(3)} before rounding, ${est.paint.coats} coats${est.paint.ceiling ? ', with ceiling' : ''})</p>
+     <p><b>Drywall</b> ${est.drywall.sheets} sheets of ${est.drywall.sheet} · tape ${est.drywall.tapeFt} ft · screws ${est.drywall.screws} · mud ${est.drywall.mudGallons} gal</p>
+     <p><b>Flooring</b> ${area(est.flooring.withWasteM2)} with waste${est.flooring.boxes != null ? ` · ${est.flooring.boxes} boxes` : ''}</p>
+     <p><b>Trim</b> ${fl(est.trim.linearM)} · ${est.trim.pieces.map(p => `${p.pieces}×${p.stockFt} ft`).join(', ')}</p>
+     <p class="s">Door default ${fl(DOOR_W_M)}×${fl(DOOR_H_M)}, window ${fl(WINDOW_W_M)}×${fl(WINDOW_H_M)}, unless a measured opening is used. Tape is ${16} ft and screws ${32} per sheet. Mud is 1 gal per 100 sq ft.</p></div>`;
+    return est;
+  };
+  const applyRoom = () => {
+    const room = rooms.find(r => r.id === $('#estRoom').value);
+    const steps = room?.capture?.steps || [];
+    const val = k => steps.find(s => s.key === k)?.value;
+    if (val('length') != null) $('#eL').value = fl(val('length'));
+    if (val('width') != null) $('#eW').value = fl(val('width'));
+    if (val('height') != null) $('#eH').value = fl(val('height'));
+    const ops = openingsFromRoom(room);
+    measured.set(room?.id || '', ops);
+    $('#eDoors').value = ops.doors.length;
+    $('#eWins').value = ops.windows.length;
+    $('#eOpenNote').textContent = (ops.doors.length || ops.windows.length) ? 'Measured openings are used first. Extra doors and windows use the sizes below.' : 'No measured openings. Counts use the sizes below.';
+    draw();
+  };
+  $('#estRoom').onchange = applyRoom;
+  app.querySelectorAll('input, select').forEach(el => { if (el.id !== 'estRoom') el.addEventListener('input', draw); el.addEventListener('change', draw); });
+  draw();
+  $('#estSave').onclick = () => {
+    const est = draw();
+    const name = rooms.find(r => r.id === $('#estRoom').value)?.name || 'Room';
+    const result = `Paint ${est.paint.gallons.toFixed(3)} gal · Drywall ${est.drywall.sheets} sheets · Flooring ${formatArea(est.flooring.withWasteM2, unit(), disp())} · Trim ${fl(est.trim.linearM)}`;
+    db.calcs.push({
+      id: uid('c'), projectId, type: 'estimate', title: `Materials · ${name}`,
+      inputs: { size: `${fl(est.geometry.lengthM)} × ${fl(est.geometry.widthM)} × ${fl(est.geometry.heightM)}`, doors: String(est.geometry.doors.length), windows: String(est.geometry.windows.length), coats: String(est.paint.coats), coverage: String(est.paint.coverageSqFtPerGal) },
+      result, at: now(),
+    });
+    log(db, 'create', 'project', projectId, `Saved materials estimate for ${name}`, projectId);
+    touch(projectId); persist(); toast('Estimate saved');
+  };
+  $('#eAsk').onclick = async () => {
+    const btn = $('#eAsk'); btn.disabled = true;
+    const reply = $('#eReply');
+    reply.innerHTML = '<p class="s">Asking…</p>';
+    const res = await askGrok({ key: loadGrokKey(), brief: grokBrief(draw()), question: $('#eQ').value });
+    btn.disabled = !loadGrokKey();
+    reply.innerHTML = res.ok
+      ? `<div class="card"><p>${esc(res.text).replace(/\n/g, '<br>')}</p><p class="s">Grok's suggestion, check before buying.</p></div>`
+      : `<p class="s bad">${esc(res.error)}</p>`;
+  };
+}
 // ---------- Settings / data ----------
 function viewSettings() {
   const s = db.settings; const bytes = (localStorage.getItem('measureledger.v1') || '').length;
@@ -939,6 +1066,10 @@ function viewSettings() {
   <p class="s">Last backup: ${s.lastBackupAt ? new Date(s.lastBackupAt).toLocaleString() : 'never'} · backups include photos and voice notes.</p>
   <h2>History</h2><div class="card"><a href="#/audit">Audit trail (${db.audit.length} entries)</a> · <a href="#/compare">Compare readings</a></div>
   <h2>Bluetooth</h2>${bleSupported() ? `<div class="card"><a href="#/ble">Bluetooth lab</a><p class="s">Connect a Mileseey S50 on Chrome or Edge (or Bluefy on iOS) and log its GATT traffic. Live distances are not saved from the encrypted Smart Life frames. Hand entry does not need this.</p></div>` : bleHelp(bleAvailability())}
+  <h2>Grok</h2><div class="card"><p class="s">Optional. The key stays in this browser only. It is not included in backups or logs, and it is sent only to api.x.ai. Use a spend-capped key.</p>
+   <p class="s">${loadGrokKey() ? 'A key is saved on this device.' : 'No key saved.'}</p>
+   <label>xAI API key</label><input id="grokKey" type="password" autocomplete="off" placeholder="xai-…">
+   <div class="row"><button id="grokSave" class="primary">Save key</button><button id="grokClear">Clear key</button></div></div>
   <h2>Danger</h2><button class="danger" id="wipe">Erase all data</button>
   <p class="s">${esc(appVersionLabel())} · schema v${SCHEMA_VERSION}</p>`;
   const setS = (k, v) => { s[k] = v; persist(); applySettings(); };
@@ -946,13 +1077,15 @@ function viewSettings() {
   $('#unit').onchange = e => setS('unit', e.target.value);
   $('#denom').onchange = e => setS('denom', +e.target.value);
   $('#ftDigits').onchange = e => setS('ftDigits', +e.target.value);
+  $('#grokSave').onclick = () => { saveGrokKey($('#grokKey').value); $('#grokKey').value = ''; toast('Key saved on this device'); render(); };
+  $('#grokClear').onclick = () => { clearGrokKey(); toast('Key cleared'); render(); };
   $('#bk').onclick = async () => {
     let med = []; try { med = await exportMedia(media); } catch (e) { console.error(e); toast('Media export failed — data only'); }
     db.settings.lastBackupAt = now(); persist();
     download(`measureledger-backup_${stamp()}.json`, JSON.stringify(backup(db, med)), 'application/json'); toast(`Backup: ${db.projects.length} projects, ${med.length} media`); render();
   };
   $('#rs').onchange = async e => { const f = e.target.files[0]; if (f) await restoreFile(await f.text()); e.target.value = ''; };
-  $('#wipe').onclick = async () => { if (await confirmBox('Erase ALL projects, measurements and history from this device?', 'Erase everything')) { localStorage.removeItem('measureledger.v1'); await media.clear().catch(() => {}); db = load(); render(); } };
+  $('#wipe').onclick = async () => { if (await confirmBox('Erase ALL projects, measurements and history from this device?', 'Erase everything')) { localStorage.removeItem('measureledger.v1'); clearGrokKey(); await media.clear().catch(() => {}); db = load(); render(); } };
 }
 async function restoreFile(text) {
   let obj; try { obj = JSON.parse(text); } catch { return toast('Not valid JSON'); }
