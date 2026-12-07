@@ -4,7 +4,8 @@ import { newProject, newMeasurement, MODES, KINDS, migrate, validateBackup, uid,
 import { load, save, log, backup, filterMeasurements, compareByLabel, comparableLabels, backupDue } from './store.js';
 import { openMedia, memoryMedia, exportMedia, importMedia } from './media.js';
 import { FORMS, fillForm } from './forms.js';
-import { anchorDownloadWorks, bleAvailability, bleErrorRecord, bleLogDocument, bleSupported, copyLogText, formatLogLines, S50_FIND_TIPS, scan, shareLogText } from './ble.js';
+import { anchorDownloadWorks, bleAvailability, bleErrorRecord, bleLogDocument, bleSupported, copyLogText, explainBleError, formatLogLines, S50_FIND_TIPS, scan, shareLogText } from './ble.js';
+import { agoText, clearLive, loadLive, pushReading, readingFromDecoded, saveLive } from './live.js';
 import { APP_VERSION, appVersionLabel, updateHint } from './version.js';
 import { toCSV, parseImport } from './csv.js';
 import { TEMPLATES } from './templates.js';
@@ -59,7 +60,7 @@ async function confirmBox(msg, label = 'Delete') { return !!(await modal('Confir
 const routes = [
   [/^#?\/?$/, viewProjects], [/^#\/p\/([\w-]+)$/, viewProject], [/^#\/report\/([\w-]+)(?:\/(detailed))?$/, viewReport],
   [/^#\/plan\/([\w-]+)$/, id => import('./sketch.js').then(m => m.viewPlan(ctx, app, id))], [/^#\/compare(?:\?(.*))?$/, viewCompare], [/^#\/ble$/, viewBLE],
-  [/^#\/search$/, viewSearch], [/^#\/calc$/, viewCalc], [/^#\/settings$/, viewSettings], [/^#\/audit$/, viewAudit],
+  [/^#\/search$/, viewSearch], [/^#\/calc$/, viewCalc], [/^#\/settings$/, viewSettings], [/^#\/audit$/, viewAudit], [/^#\/live$/, viewLive],
 ];
 function render() {
   applySettings();
@@ -426,6 +427,115 @@ function bleHelp(avail) {
 function showBleBanner(text, tone) {
   const el = $('#bBanner'); if (!el) return;
   el.hidden = !text; el.className = `card banner ${tone || 'info'}`; el.textContent = text || '';
+}
+
+// ---------- Live S50 ----------
+let liveHist = loadLive();
+let liveSess = null;
+let livePhase = 'disconnected';
+let liveName = '';
+let liveErr = '';
+let liveFlash = false;
+let liveAgoTimer = 0;
+
+function onLiveHash() {
+  if ((location.hash || '#/') !== '#/live') { clearInterval(liveAgoTimer); liveAgoTimer = 0; }
+}
+window.addEventListener('hashchange', onLiveHash);
+
+function paintLive() {
+  if ((location.hash || '#/') === '#/live') viewLive();
+}
+
+function viewLive() {
+  const latest = liveHist.readings[0];
+  const status = livePhase === 'connected' ? `Connected to ${liveName || 'meter'}` : livePhase === 'connecting' ? 'Connecting…' : 'Disconnected';
+  const hero = latest ? fl(latest.value) : '—';
+  const rows = liveHist.readings.map(r => `<li class="item live-row"><div class="main"><div class="t">${esc(fl(r.value))}</div><div class="when">${esc(new Date(r.at).toLocaleString())}${r.deviceName ? ` · ${esc(r.deviceName)}` : ''}${r.checksumOk ? '' : ' · checksum'}</div></div><button class="chip fix" data-save="${esc(r.id)}">Save</button></li>`).join('');
+  const connectLabel = livePhase === 'connecting' ? 'Connecting…' : livePhase === 'connected' ? 'Disconnect' : (liveName ? 'Reconnect' : 'Connect');
+  app.innerHTML = `<p class="s">${esc(appVersionLabel())}</p>
+   <p class="live-status" id="liveStatus">${esc(status)}</p>
+   ${liveErr ? `<p class="s bad">${esc(liveErr)}</p>` : ''}
+   <div class="live-hero${liveFlash ? ' flash' : ''}" id="liveHero">${esc(hero)}</div>
+   <p class="live-ago" id="liveAgo">${latest ? esc(agoText(latest.at)) : 'Press measure on the meter'}</p>
+   <div class="live-dock"><button class="primary" id="bLiveGo" ${livePhase === 'connecting' ? 'disabled' : ''}>${esc(connectLabel)}</button>${livePhase === 'disconnected' && liveErr ? '<button id="bLiveAll">Show all devices</button>' : ''}</div>
+   <h2>Recent</h2>
+   ${rows ? `<ul class="list">${rows}</ul>` : '<p class="empty">No readings yet.</p>'}
+   ${rows ? '<button class="danger" id="bLiveClear">Clear history</button>' : ''}`;
+  liveFlash = false;
+  $('#bLiveGo').onclick = () => { if (livePhase === 'connected') disconnectLive(); else connectLive('s50'); };
+  $('#bLiveAll')?.addEventListener('click', () => connectLive('all'));
+  app.querySelectorAll('[data-save]').forEach(b => b.onclick = () => saveLiveRow(b.dataset.save));
+  $('#bLiveClear')?.addEventListener('click', async () => {
+    if (await confirmBox('Clear the recent S50 readings on this phone?', 'Clear history')) {
+      liveHist = clearLive(); saveLive(liveHist); viewLive();
+    }
+  });
+  clearInterval(liveAgoTimer);
+  liveAgoTimer = setInterval(() => {
+    const el = $('#liveAgo'); const top = liveHist.readings[0];
+    if (!el || !top || (location.hash || '#/') !== '#/live') return;
+    el.textContent = agoText(top.at);
+  }, 1000);
+}
+
+let liveGen = 0;
+async function connectLive(mode) {
+  const mine = ++liveGen;
+  livePhase = 'connecting'; liveErr = ''; paintLive();
+  try { liveSess?.disconnect(); } catch { /* already gone */ }
+  liveSess = null;
+  let picked = false;
+  const onEvent = e => {
+    if (mine !== liveGen) return;
+    if (e.t === 'device') { picked = true; liveName = e.name || liveName; }
+    if (e.t === 'disconnected') { livePhase = 'disconnected'; liveErr = ''; paintLive(); }
+    if (e.t === 'notify' && e.decoded && !e.decoded.unknown && e.decoded.value != null) {
+      const row = readingFromDecoded(e.decoded, { hex: e.hex || '', deviceName: e.name || liveName, deviceId: e.id || liveSess?.device?.id || '' });
+      if (row) { liveHist = pushReading(liveHist, row); saveLive(liveHist); liveFlash = true; paintLive(); }
+    }
+  };
+  try {
+    liveSess = await scan(onEvent, undefined, mode);
+    livePhase = 'connected';
+    liveName = liveSess.device?.name || liveName || 'meter';
+    liveErr = '';
+  } catch (e) {
+    liveSess = null;
+    const info = explainBleError(e, e.step || 'requestDevice');
+    if (mode === 's50' && !picked && (info.code === 'cancelled' || e.code === 2)) {
+      livePhase = 'disconnected';
+      liveErr = 'No S50 in the short list. Show all devices to pick it by hand.';
+    } else {
+      livePhase = 'disconnected';
+      liveErr = info.message;
+    }
+  }
+  paintLive();
+}
+function disconnectLive() {
+  try { liveSess?.disconnect(); } catch { /* gone */ }
+  liveSess = null; livePhase = 'disconnected'; liveErr = ''; paintLive();
+}
+async function saveLiveRow(id) {
+  const r = liveHist.readings.find(x => x.id === id); if (!r) return;
+  const projects = db.projects.filter(p => !p.archived);
+  const res = await modal('Save reading', `<p>${esc(fl(r.value))} · ${esc(new Date(r.at).toLocaleString())}</p>
+    <label>Project</label><select name="pid"><option value="">New project…</option>${projects.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
+    <label>New project name</label><input name="pname" placeholder="Bathroom">
+    <label>Label</label><input name="label" placeholder="Wall A">`);
+  if (!res) return;
+  let pid = res.data.get('pid');
+  if (!pid) {
+    const p = newProject({ name: res.data.get('pname').trim() || 'Live readings' });
+    db.projects.push(p); pid = p.id;
+    log(db, 'create', 'project', p.id, `Created project "${p.name}"`, p.id);
+  }
+  const label = res.data.get('label').trim() || 'S50';
+  const n = newMeasurement({ projectId: pid, label, value: r.value, kind: r.kind || 'length', unit: 'm', original: r.counts != null ? `${r.counts} × 0.1 mm` : fl(r.value), source: 'ble', mode: 'distance', measuredAt: r.at, device: { model: 'S50', name: r.deviceName, id: r.deviceId, raw: r.hex } });
+  db.measurements.push(n);
+  log(db, 'create', 'measurement', n.id, `S50 "${label}" ${fl(r.value)}`, pid);
+  touch(pid); persist(); toast('Saved to project');
 }
 
 // ---------- Bluetooth lab ----------

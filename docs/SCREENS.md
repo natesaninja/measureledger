@@ -1,9 +1,10 @@
 # Screens
 
-Hash-routed single page. The top bar has Projects · Search · Compare · Calc · More, plus a units chip that cycles ft-in → dec ft → in → m → cm → mm. Heavy modules (sketch, photos, report, xlsx) are loaded with `import()` only when needed. `js/ble.js` is loaded with the app so Scan & connect can call `requestDevice()` inside the tap. All of them are precached for offline use.
+Hash-routed single page. The top bar has Live · Projects · Search · Compare · Calc · More, plus a units chip that cycles ft-in → dec ft → in → m → cm → mm. Heavy modules (sketch, photos, report, xlsx) are loaded with `import()` only when needed. `js/ble.js` is loaded with the app so Scan & connect can call `requestDevice()` inside the tap. All of them are precached for offline use.
 
 | Route | Screen | Status |
 |---|---|---|
+| `#/live` | **Live**: connect the S50, large latest reading, recent list saved on the device, save a row into a project | ✅ |
 | `#/` | **Projects**: favorites first, quick-add, archived toggle, new project from a template, banner when the last backup is >7 days old | ✅ |
 | `#/p/:id` | **Project** with tabs: *Readings* (list + filters), *Plan* (→ editor), *Photos & voice*, *Form* (job form), *Calcs* (saved results). The ⋯ menu has CSV, XLSX, standard/detailed report, plan, share file, rename, archive, delete | ✅ |
 | dialog | **Add/Edit measurement**: parses length, area, volume, angle and pitch; mode `pitch` switches kind to slope; photos and voice notes on saved readings | ✅ |
