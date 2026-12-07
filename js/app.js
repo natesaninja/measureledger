@@ -9,6 +9,7 @@ import { anchorDownloadWorks, bleAvailability, bleLogDocument, bleSupported, cop
 import { agoText, clearLive, formatLiveReading, loadLive, pushReading, readingFromDecoded, saveLive } from './live.js';
 import { createS50Link, routeMeterReading, statusLabel } from './s50-link.js';
 import { applyAreaFrame, applyReading, backStep, gotoStep, loadCapture, measurementDrafts, planFromCapture, redoLast, roomMath, saveCapture, skipStep, startSession } from './room-capture.js';
+import { checkPlausible, checkReshoot, crossCheck, readingWarnings, roomWarnings } from './sanity.js';
 import { APP_VERSION, appVersionLabel, updateHint } from './version.js';
 import { toCSV, parseImport } from './csv.js';
 import { TEMPLATES } from './templates.js';
@@ -263,6 +264,7 @@ async function editMeasurement(mid, pid) {
   const r = await modal(m ? 'Edit measurement' : 'Add measurement', `
    <label>Label</label><input name="label" list="labels" value="${esc(m?.label)}" placeholder="e.g. North wall"><datalist id="labels">${recent.map(l => `<option value="${esc(l)}">`).join('')}</datalist>
    <label>Value <span id="pv"></span></label><input name="value" value="${esc(valStr)}" inputmode="text" autocomplete="off" placeholder="12' 6 1/2&quot; · 3.82 m · 120 sq ft · 6/12 · 30°">
+   <p id="sanity" class="warn-inline" hidden></p>
    <div class="grid2"><div><label>Kind</label><select name="kind">${KINDS.map(k => `<option ${k === (m?.kind || 'length') ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
    <div><label>Mode</label><select name="mode">${MODES.map(k => `<option ${k === (m?.mode || 'distance') ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
    <div><label>Reference point</label><select name="reference">${['rear', 'front', 'tripod', 'pin', ''].map(k => `<option ${k === (m?.reference ?? 'rear') ? 'selected' : ''} value="${k}">${k || '—'}</option>`).join('')}</select></div>
@@ -274,7 +276,22 @@ async function editMeasurement(mid, pid) {
   [...(m ? [{ v: 'del', label: 'Delete', cls: 'danger' }] : []), ...(!m ? [{ v: 'again', label: 'Save + next' }] : []), { v: 'ok', label: 'Save', cls: 'primary' }],
   form => {
     const v = form.elements.value, k = form.elements.kind, pv = $('#pv', form);
-    const upd = () => { const x = readValue(v.value, k.value); pv.textContent = v.value.trim() ? (x ? `= ${formatValue({ kind: k.value, value: x.meters }, unit())}` : '⚠ cannot parse') : ''; pv.className = x ? 'ok' : 'bad'; };
+    const upd = () => {
+      const x = readValue(v.value, k.value);
+      pv.textContent = v.value.trim() ? (x ? `= ${formatValue({ kind: k.value, value: x.meters }, unit())}` : '⚠ cannot parse') : '';
+      pv.className = x ? 'ok' : 'bad';
+      const box = form.querySelector('#sanity');
+      const ws = k.value === 'length' && x && !m?.checked ? checkPlausible(x.meters) : [];
+      if (!box) return;
+      box.replaceChildren();
+      if (!ws.length) { box.hidden = true; return; }
+      box.hidden = false;
+      box.append(document.createTextNode(ws[0].message + ' '));
+      const edit = document.createElement('button'); edit.type = 'button'; edit.textContent = 'Edit'; edit.onclick = () => v.focus();
+      const keep = document.createElement('button'); keep.type = 'button'; keep.textContent = 'Keep';
+      keep.onclick = () => { form.dataset.checked = '1'; form.querySelector('button[value="ok"], button[value="again"]')?.click(); };
+      box.append(edit, keep);
+    };
     v.oninput = k.onchange = upd; upd(); setTimeout(() => (m ? v : form.elements.label).focus(), 50);
     form.elements.mode.onchange = e => { if (e.target.value === 'pitch') { k.value = 'slope'; upd(); } };
     if (m) import('./photos.js').then(x => x.mediaSection(ctx, $('#mMedia', form), { projectId: m.projectId, measurementId: m.id, compact: true }));
@@ -289,11 +306,13 @@ async function editMeasurement(mid, pid) {
   if (raw && !parsed) { toast('Could not parse value — not saved'); return editMeasurement(mid, pid); }
   const fields = { label: d.get('label').trim(), kind, mode: d.get('mode'), reference: d.get('reference'), group: d.get('group').trim(), tags: splitTags(d.get('tags')), notes: d.get('notes').trim(),
     value: parsed ? parsed.meters : null, unit: parsed?.unit || (m?.unit ?? db.settings.unit), original: raw, measuredAt: d.get('at') ? new Date(d.get('at')).toISOString() : now() };
+  if (r.form?.dataset?.checked === '1') fields.checked = true;
+  else if (m?.checked && parsed?.meters === m.value) fields.checked = true;
   if (m) {
     const before = fmt(m); Object.assign(m, fields, { updatedAt: now() });
     log(db, 'update', 'measurement', m.id, `Edited "${m.label}"${before !== fmt(m) ? `: ${before} → ${fmt(m)}` : ''}`, m.projectId);
   } else {
-    const n = newMeasurement({ ...fields, projectId, source: 'manual' }); db.measurements.push(n);
+    const n = newMeasurement({ ...fields, projectId, source: 'manual' }); if (fields.checked) n.checked = true; db.measurements.push(n);
     log(db, 'create', 'measurement', n.id, `Added "${n.label}" ${fmt(n)}`, projectId);
   }
   touch(projectId); persist(); toast('Saved'); render();
@@ -470,7 +489,12 @@ function viewLive() {
   const status = statusLabel(link);
   const shown = liveProgress ? formatLiveReading(liveProgress, unit(), db.settings.denom) : latest ? formatLiveReading(latest, unit(), db.settings.denom) : { hero: '—', detail: '', line: '—' };
   const hero = shown.hero;
-  const rows = liveHist.readings.map(r => { const line = formatLiveReading(r, unit(), db.settings.denom).line; return `<li class="item live-row"><div class="main"><div class="t">${esc(line)}</div><div class="when">${esc(new Date(r.at).toLocaleString())}${r.deviceName ? ` · ${esc(r.deviceName)}` : ''}</div></div><button class="chip fix" data-save="${esc(r.id)}">Save</button></li>`; }).join('');
+  const rows = liveHist.readings.map(r => {
+    const line = formatLiveReading(r, unit(), db.settings.denom).line;
+    const note = readingWarnings(r).map(w => w.message).join(' ');
+    const warn = note ? `<p class="warn-inline">${esc(note)} <button type="button" data-keep-live="${esc(r.id)}">Keep</button> <button type="button" data-reshoot-live="${esc(r.id)}">Reshoot</button></p>` : '';
+    return `<li class="item live-row"><div class="main"><div class="t">${esc(line)}</div><div class="when">${esc(new Date(r.at).toLocaleString())}${r.deviceName ? ` · ${esc(r.deviceName)}` : ''}</div>${warn}</div><button class="chip fix" data-save="${esc(r.id)}">Save</button></li>`;
+  }).join('');
   const connectLabel = link.phase === 'connecting' ? 'Connecting…' : link.phase === 'connected' ? 'Disconnect' : (link.name ? 'Reconnect' : 'Connect');
   const roomBtn = capture ? `Resume ${capture.roomName}` : 'Measure a room';
   app.innerHTML = `${capture ? `<p class="card banner info">Room in progress: ${esc(capture.roomName)}. <a href="#/capture">Resume</a></p>` : ''}
@@ -489,6 +513,8 @@ function viewLive() {
   $('#bRoom').onclick = () => { location.hash = '#/capture'; };
   $('#bLiveAll')?.addEventListener('click', () => meter.connect('all'));
   app.querySelectorAll('[data-save]').forEach(b => b.onclick = () => saveLiveRow(b.dataset.save));
+  app.querySelectorAll('[data-keep-live]').forEach(b => b.onclick = () => { const r = liveHist.readings.find(x => x.id === b.dataset.keepLive); if (r) { r.checked = true; saveLive(liveHist); viewLive(); } });
+  app.querySelectorAll('[data-reshoot-live]').forEach(b => b.onclick = () => { liveHist = { readings: liveHist.readings.filter(x => x.id !== b.dataset.reshootLive) }; saveLive(liveHist); viewLive(); });
   $('#bLiveClear')?.addEventListener('click', async () => {
     if (await confirmBox('Clear the recent S50 readings on this phone?', 'Clear history')) {
       liveHist = clearLive(); saveLive(liveHist); viewLive();
@@ -505,11 +531,14 @@ function viewLive() {
 async function saveLiveRow(id) {
   const r = liveHist.readings.find(x => x.id === id); if (!r) return;
   const projects = db.projects.filter(p => !p.archived);
+  const warns = readingWarnings(r);
   const res = await modal('Save reading', `<p>${esc(formatLiveReading(r, unit(), db.settings.denom).line)} · ${esc(new Date(r.at).toLocaleString())}</p>
+    ${warns.length ? `<p class="warn-inline">${esc(warns.map(w => w.message).join(' '))}</p>` : ''}
     <label>Project</label><select name="pid"><option value="">New project…</option>${projects.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
     <label>New project name</label><input name="pname" placeholder="Bathroom">
-    <label>Label</label><input name="label" placeholder="Wall A">`);
+    <label>Label</label><input name="label" placeholder="Wall A">`, warns.length ? [{ v: 'keep', label: 'Keep', cls: 'primary' }, { v: 'reshoot', label: 'Reshoot' }] : [{ v: 'ok', label: 'Save', cls: 'primary' }]);
   if (!res) return;
+  if (res.action === 'reshoot') { liveHist = { readings: liveHist.readings.filter(x => x.id !== r.id) }; saveLive(liveHist); viewLive(); return; }
   let pid = res.data.get('pid');
   if (!pid) {
     const p = newProject({ name: res.data.get('pname').trim() || 'Live readings' });
@@ -527,6 +556,8 @@ async function saveLiveRow(id) {
   ].filter(Boolean).join('; ');
   const line = formatLiveReading(r, unit(), db.settings.denom).line;
   const n = newMeasurement({ projectId: pid, label, value: r.value, kind, unit: measUnit, original: line, source: 'ble', mode, notes, measuredAt: r.at, device: { model: 'S50', name: r.deviceName, id: r.deviceId, raw: r.hex } });
+  if (warns.length || r.checked) n.checked = true;
+  r.checked = !!n.checked; saveLive(liveHist);
   db.measurements.push(n);
   log(db, 'create', 'measurement', n.id, `S50 "${label}" ${line}`, pid);
   touch(pid); persist(); toast('Saved to project');
@@ -543,12 +574,21 @@ function feedCapture(row) {
       toast(`Same reading again (${formatLiveReading(row, unit(), db.settings.denom).line}). Tap Use it if you meant this step.`);
       return 'duplicate';
     }
-    capture = areaHit.session;
+    capture = noteCross(areaHit.session, row);
     capturePending = null;
     captureFlash = true;
     saveCapture(capture);
     if (!(location.hash || '').startsWith('#/capture')) toast(`${capture.roomName}: length and width`);
     return 'filled';
+  }
+  const step = capture.steps[capture.index];
+  if (step && step.value != null && !step.checked) {
+    const jump = checkReshoot(step.value, row.value);
+    if (jump) {
+      capture = { ...capture, choice: { index: capture.index, previous: step.value, next: row.value, at: row.at, counts: row.counts ?? null } };
+      saveCapture(capture);
+      return 'choose';
+    }
   }
   const hit = applyReading(capture, { value: row.value, counts: row.counts, at: row.at }, now);
   if (hit.action === 'duplicate') {
@@ -557,18 +597,24 @@ function feedCapture(row) {
     return 'duplicate';
   }
   if (hit.action === 'filled') {
-    capture = hit.session;
+    capture = noteCross(hit.session, row);
     capturePending = null;
     captureFlash = true;
     saveCapture(capture);
     if (!(location.hash || '').startsWith('#/capture')) {
-      const i = hit.session.lastFilled;
+      const i = capture.lastFilled;
       const label = hit.session.steps[i]?.label || 'Step';
       toast(`${label} · ${fl(row.value)}`);
     }
     return 'filled';
   }
   return 'idle';
+}
+function noteCross(session, frame) {
+  const found = crossCheck(frame);
+  if (!found.length || session.checked) return { ...session, cross: null };
+  const key = session.steps?.[session.lastFilled]?.key;
+  return { ...session, cross: found.map(w => ({ ...w, keys: key ? [key] : [] })) };
 }
 function lenBoth(m) {
   if (m == null) return '—';
@@ -609,13 +655,14 @@ function captureSetup(projectId) {
    <div id="cRect"><p class="s">Length, width, height, and a diagonal check. Doors and windows are optional. Each one is width, then height.</p>
     <div class="grid2"><div><label>Doors</label><input id="cDoors" type="number" min="0" max="12" value="0"></div>
     <div><label>Windows</label><input id="cWins" type="number" min="0" max="12" value="0"></div></div></div>
+   <p id="cOppWrap"><label><input id="cOpp" type="checkbox"> Also measure the opposite walls</label></p>
    <div id="cCustom" hidden><label>Dimension names, one per line</label><textarea id="cNames" placeholder="Niche width&#10;Niche depth"></textarea></div>
    <label>Project</label><select id="cProj"><option value="">Choose when saving…</option>${projects.map(p => `<option value="${p.id}" ${p.id === picked ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
    <div class="live-dock"><button class="primary" id="cStart">Start</button></div>`;
-  $('#cTpl').onchange = () => { const custom = $('#cTpl').value === 'custom'; $('#cCustom').hidden = !custom; $('#cRect').hidden = custom; };
+  $('#cTpl').onchange = () => { const custom = $('#cTpl').value === 'custom'; $('#cCustom').hidden = !custom; $('#cRect').hidden = custom; $('#cOppWrap').hidden = custom; };
   $('#cStart').onclick = () => {
     const template = $('#cTpl').value;
-    const session = startSession({ roomName: $('#cName').value, template, doors: $('#cDoors')?.value, windows: $('#cWins')?.value, names: $('#cNames')?.value, projectId: $('#cProj').value || null });
+    const session = startSession({ roomName: $('#cName').value, template, doors: $('#cDoors')?.value, windows: $('#cWins')?.value, names: $('#cNames')?.value, opposite: $('#cOpp')?.checked, projectId: $('#cProj').value || null });
     if (!session) { toast('Type at least one dimension name.'); return; }
     capture = session; capturePending = null; saveCapture(capture);
     if ((location.hash || '').includes('?')) history.replaceState(null, '', '#/capture');
@@ -632,6 +679,11 @@ function captureRun() {
   const math = roomMath(s);
   const rows = s.steps.map((st, i) => `<li><button type="button" class="cap-step${i === s.index ? ' on' : ''}" data-step="${i}"><span>${esc(st.label)}</span><b>${st.value != null ? esc(fl(st.value)) : (st.skipped ? 'skipped' : '—')}</b></button></li>`).join('');
   const dup = capturePending ? `<div class="card banner warn">Same reading again (${esc(formatLiveReading(capturePending, unit(), db.settings.denom).line)}). <button type="button" id="bUseDup">Use it</button></div>` : '';
+  const choice = s.choice;
+  const jump = choice ? checkReshoot(choice.previous, choice.next) : null;
+  const choiceHtml = choice ? `<p class="warn-inline">${esc(jump?.message || 'Pick a shot')} <button type="button" id="pickPrev">${esc(fl(choice.previous))}</button> <button type="button" id="pickNext">${esc(fl(choice.next))}</button></p>` : '';
+  const warns = roomWarnings(s, { unit: unit(), denom: db.settings.denom });
+  const warnHtml = warns.map((w, i) => `<p class="warn-inline">${esc(w.message)} <button type="button" data-keep="${i}">Keep</button> <button type="button" data-reshoot="${i}">Reshoot</button></p>`).join('');
   const square = !math?.square ? '' : math.square.square
     ? `<p class="s">Square. Diagonal matches ${esc(lenBoth(math.square.ideal))}.</p>`
     : `<p class="banner warn">Out of square by ${esc(lenBoth(Math.abs(math.square.diff)))} (over 1/2"). Expected ${esc(lenBoth(math.square.ideal))}.</p>`;
@@ -644,6 +696,8 @@ function captureRun() {
   app.innerHTML = `<p class="live-status">${esc(status)}</p>
    ${link.error ? `<p class="s bad">${esc(link.error)}</p>` : ''}
    ${dup}
+   ${choiceHtml}
+   ${warnHtml}
    <h1 class="cap-prompt${captureFlash ? ' flash' : ''}">${esc(s.status === 'review' ? `${s.roomName} complete` : (cur?.prompt || 'Measure'))}</h1>
    <div class="live-hero${captureFlash ? ' flash' : ''}">${esc(hero)}</div>
    <p class="live-ago">Step ${s.index + 1} of ${s.steps.length} · ${esc(s.roomName)}</p>
@@ -659,6 +713,31 @@ function captureRun() {
   $('#cBack').onclick = () => { capture = backStep(capture); saveCapture(capture); captureRun(); };
   $('#cRedo').onclick = () => { capture = redoLast(capture); capturePending = null; saveCapture(capture); captureRun(); };
   $('#cSkip').onclick = () => { capture = skipStep(capture); saveCapture(capture); captureRun(); };
+  $('#pickPrev')?.addEventListener('click', () => {
+    const i = capture.choice?.index;
+    const steps = capture.steps.map((st, n) => n === i ? { ...st, checked: true } : st);
+    capture = { ...capture, steps, choice: null }; saveCapture(capture); captureRun();
+  });
+  $('#pickNext')?.addEventListener('click', () => {
+    const c = capture.choice; if (!c) return;
+    capture = gotoStep(capture, c.index);
+    const hit = applyReading(capture, { value: c.next, at: c.at, counts: c.counts }, Date.now(), { force: true });
+    const steps = (hit.session || capture).steps.map((st, n) => n === c.index ? { ...st, checked: true } : st);
+    capture = { ...(hit.session || capture), steps, choice: null }; saveCapture(capture); captureRun();
+  });
+  app.querySelectorAll('[data-keep]').forEach(b => b.onclick = () => {
+    const w = warns[+b.dataset.keep]; if (!w) return;
+    if (!w.keys?.length) capture = { ...capture, checked: true };
+    else capture = { ...capture, steps: capture.steps.map(st => w.keys.includes(st.key) ? { ...st, checked: true } : st) };
+    saveCapture(capture); captureRun();
+  });
+  app.querySelectorAll('[data-reshoot]').forEach(b => b.onclick = () => {
+    const w = warns[+b.dataset.reshoot]; const key = w?.keys?.[w.keys.length - 1];
+    if (!key) { capture = { ...capture, checked: false, cross: null }; saveCapture(capture); captureRun(); return; }
+    const idx = capture.steps.findIndex(st => st.key === key);
+    const steps = capture.steps.map((st, n) => n === idx ? { ...st, value: null, at: null, counts: null, checked: false } : st);
+    capture = { ...capture, steps, index: Math.max(0, idx), status: 'active', choice: null }; saveCapture(capture); captureRun();
+  });
   $('#bUseDup')?.addEventListener('click', () => {
     if (!capturePending || !capture) return;
     const now = Date.parse(capturePending.at) || Date.now();
@@ -701,6 +780,7 @@ async function saveRoomCapture() {
       if (d.measuredAt) existing.measuredAt = d.measuredAt;
     } else {
       const n = newMeasurement({ projectId: pid, label: d.label, value: d.value, kind: 'length', unit: 'm', original: d.counts != null ? `${d.counts} × 0.1 mm` : fl(d.value), source: 'ble', mode: d.mode, group: d.group, tags: ['room'], measuredAt: d.measuredAt || now(), device: { model: 'S50', name: meter.state().name, id: meter.state().id } });
+      if (step?.checked) n.checked = true;
       db.measurements.push(n);
       if (step) step.measId = n.id;
       log(db, 'create', 'measurement', n.id, `${capture.roomName} "${d.label}" ${fl(d.value)}`, pid);

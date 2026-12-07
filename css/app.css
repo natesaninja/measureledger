@@ -55,6 +55,9 @@ textarea.log{width:100%;min-height:12rem}
 .live-hero.flash,.cap-prompt.flash{animation:liveflash .5s ease}
 @keyframes liveflash{0%{background:var(--acc);color:var(--accfg)}100%{background:transparent;color:var(--fg)}}
 .live-ago{text-align:center;color:var(--mut);margin:0 0 .6rem}
+input[type=checkbox]{width:auto;min-height:44px;margin-right:.4rem}
+.warn-inline{font-size:.9rem;line-height:1.35;margin:.35rem 0;padding:.35rem .55rem;border-left:3px solid var(--warn)}
+.warn-inline button{min-height:44px;margin:.35rem .35rem 0 0}
 .live-dock{position:sticky;bottom:0;z-index:4;display:flex;gap:.5rem;padding:.55rem 0 calc(.55rem + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%)}
 .live-dock button{flex:1;min-height:64px;font-size:1.15rem}
 .live-row{align-items:stretch}
