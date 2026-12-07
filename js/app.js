@@ -31,10 +31,12 @@ const now = () => new Date().toISOString();
 const proj = id => db.projects.find(p => p.id === id);
 const measOf = pid => db.measurements.filter(m => m.projectId === pid);
 const media = (() => { try { return globalThis.indexedDB ? openMedia() : memoryMedia(); } catch { return memoryMedia(); } })();
+const dimWaiters = [];
 const ctx = {
   get db() { return db; }, media, persist: () => persist(), toast: m => toast(m), modal: (...a) => modal(...a), confirmBox: (...a) => confirmBox(...a), esc: s => esc(s),
   fl: v => fl(v), fmt: m => fmt(m), unit: () => unit(), fmtArea: v => formatArea(v, unit(), disp()), fmtVol: v => formatVolume(v, unit(), disp()),
   download: (...a) => download(...a), downloadBlob: (n, b) => downloadBlob(n, b), log: (...a) => log(db, ...a), render: () => render(), proj: id => proj(id), measOf: id => measOf(id), touch: id => touch(id),
+  nextReading: () => new Promise(resolve => { dimWaiters.push(resolve); }),
 };
 
 function persist() {
@@ -250,7 +252,23 @@ async function exportXLSX(p) {
   }
   if (p.template && FORMS[p.template]) sheets.push({ name: 'Form', rows: [['Field', 'Value', 'Source'], ...fillForm(p.template, ms, p.form || {}).map(f => [f.label, formVal(f), f.source || ''])] });
   const cs = db.calcs.filter(c => c.projectId === p.id); if (cs.length) sheets.push({ name: 'Calculations', rows: [['Calculator', 'Inputs', 'Result', 'Date'], ...cs.map(c => [c.title, Object.entries(c.inputs).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(', '), c.result, c.at.slice(0, 10)])] });
-  downloadBlob(`${slug(p.name)}_${stamp()}.xlsx`, new Blob([buildXLSX(sheets)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  const photos = (await media.byProject(p.id).catch(() => [])).filter(r => r.kind === 'photo');
+  const { dimensionExportRows } = await import('./annotate.js');
+  const dimRows = dimensionExportRows(photos, m => formatLength(m, unit(), disp()));
+  const images = [];
+  if (dimRows.length > 1) {
+    sheets.push({ name: 'Photo dimensions', rows: dimRows });
+    const { renderAnnotated } = await import('./photos.js');
+    for (const ph of photos) {
+      if (!ph.annotations?.some(s => s?.t === 'dim') || !ph.blob) continue;
+      try {
+        const canvas = await renderAnnotated(ctx, ph);
+        const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+        if (blob) images.push({ data: new Uint8Array(await blob.arrayBuffer()), width: canvas.width, height: canvas.height });
+      } catch (e) { console.warn(e); }
+    }
+  }
+  downloadBlob(`${slug(p.name)}_${stamp()}.xlsx`, new Blob([buildXLSX(sheets, { images })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   log(db, 'export', 'project', p.id, 'Exported XLSX', p.id); persist();
 }
 async function shareProject(p) {
@@ -1090,6 +1108,10 @@ function handleMeterEvent(e) {
       const row = readingFromDecoded(e.decoded, { hex: e.hex || '', deviceName: e.name || meter.state().name, deviceId: e.id || meter.state().id });
       if (row) {
         liveProgress = null;
+        if ((row.kind === 'length' || !row.kind) && dimWaiters.length) {
+          const waiters = dimWaiters.splice(0);
+          for (const fn of waiters) fn(row);
+        }
         if (!capture && isRepeatableDistance(row) && (liveRepeat.on || shotsPer() > 1)) takeLiveDistance(row);
         else {
           const routed = routeMeterReading(row, { captureActive: !!capture && row.kind !== 'volume', history: liveHist, push: pushReading, onCapture: feedCapture });
