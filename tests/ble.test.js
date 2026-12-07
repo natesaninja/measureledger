@@ -6,6 +6,7 @@ import {
   formatLogLines, isBluefy, isOadService, scan, serviceNote, shareLogText, S50_FIND_TIPS, S50_NAME_PREFIXES,
   S50_DIST_SCALE_M, S50_TRANSPORTS, TUYA_COMPANY_ID, writeFff2, crc16Xmodem,
 } from '../js/ble.js';
+import { APP_VERSION } from '../js/version.js';
 
 const fail = (name, message) => Object.assign(new Error(message), { name });
 
@@ -328,6 +329,11 @@ test('log export: compact view, copy, share, and Bluefy downloads', async () => 
   assert.equal(lines.includes('0000ffe0-0000-1000-8000-00805f9b34fb'), false);
   assert.match(formatLogLines([entry], { compact: false, time: () => '12:37:55 PM' }), /0000fd50-0000-1000-8000-00805f9b34fb/);
   const doc = bleLogDocument([entry]);
+  const parsed = JSON.parse(doc);
+  assert.equal(parsed[0].t, 'version');
+  assert.equal(parsed[0].app, 'MeasureLedger');
+  assert.equal(parsed[0].version, APP_VERSION);
+  assert.equal(parsed[1].t, 'request');
   assert.match(doc, /0000a201-0000-1000-8000-00805f9b34fb/);
   assert.equal(anchorDownloadWorks('Mozilla/5.0 Chrome'), true);
   assert.equal(anchorDownloadWorks('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Bluefy'), false);

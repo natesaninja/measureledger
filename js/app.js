@@ -5,6 +5,7 @@ import { load, save, log, backup, filterMeasurements, compareByLabel, comparable
 import { openMedia, memoryMedia, exportMedia, importMedia } from './media.js';
 import { FORMS, fillForm } from './forms.js';
 import { anchorDownloadWorks, bleAvailability, bleErrorRecord, bleLogDocument, bleSupported, copyLogText, formatLogLines, S50_FIND_TIPS, scan, shareLogText } from './ble.js';
+import { APP_VERSION, appVersionLabel, updateHint } from './version.js';
 import { toCSV, parseImport } from './csv.js';
 import { TEMPLATES } from './templates.js';
 
@@ -430,9 +431,9 @@ function showBleBanner(text, tone) {
 // ---------- Bluetooth lab ----------
 function viewBLE() {
   const avail = bleAvailability();
-  if (!avail.supported) { app.innerHTML = `<h1>Bluetooth</h1>${bleHelp(avail)}`; return; }
+  if (!avail.supported) { app.innerHTML = `<p class="s">${esc(appVersionLabel())}</p><h1>Bluetooth</h1>${bleHelp(avail)}`; return; }
   const logs = [];
-  app.innerHTML = `<h1>Bluetooth lab</h1>
+  app.innerHTML = `<p class="s">${esc(appVersionLabel())}</p><h1>Bluetooth lab</h1>
    <div class="card"><p>The Mileseey S50 is a serial Bluetooth meter. It advertises as S50_…, notifies measurements on FFF1, and a read of FFF2 returns the firmware version. The other service, F000FFC0, is Texas Instruments firmware update and is never written. This page does not send a start command on its own.</p>
    <ol>${S50_FIND_TIPS.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
    <p class="s">Stay connected and press the measure button on the meter. A decoded reading can be saved into a project. Unknown frames stay in the log. <a href="#/">Enter readings by hand</a> anytime.</p></div>
@@ -536,7 +537,7 @@ function viewBLE() {
 // ---------- Settings / data ----------
 function viewSettings() {
   const s = db.settings; const bytes = (localStorage.getItem('measureledger.v1') || '').length;
-  app.innerHTML = `<h1>Settings & data</h1>
+  app.innerHTML = `<h1>Settings & data</h1><p class="s">${esc(appVersionLabel())}</p>
   <div class="card"><label>Theme</label><select id="theme">${[['dark', 'Dark'], ['light', 'Light'], ['contrast', 'High contrast (outdoor)']].map(([v, l]) => `<option value="${v}" ${v === s.theme ? 'selected' : ''}>${l}</option>`).join('')}</select>
    <label>Display units</label><select id="unit">${UNITS.map(([v, l]) => `<option value="${v}" ${v === s.unit ? 'selected' : ''}>${l}</option>`).join('')}</select>
    <label>Fraction precision (ft-in)</label><select id="denom">${[2, 4, 8, 16, 32].map(d => `<option ${d === s.denom ? 'selected' : ''}>${d}</option>`).join('')}</select></div>
@@ -546,7 +547,7 @@ function viewSettings() {
   <h2>History</h2><div class="card"><a href="#/audit">Audit trail (${db.audit.length} entries)</a> · <a href="#/compare">Compare readings</a></div>
   <h2>Bluetooth</h2>${bleSupported() ? `<div class="card"><a href="#/ble">Bluetooth lab</a><p class="s">Connect a Mileseey S50 on Chrome or Edge (or Bluefy on iOS) and log its GATT traffic. Live distances are not saved from the encrypted Smart Life frames. Hand entry does not need this.</p></div>` : bleHelp(bleAvailability())}
   <h2>Danger</h2><button class="danger" id="wipe">Erase all data</button>
-  <p class="s">MeasureLedger · schema v${SCHEMA_VERSION}</p>`;
+  <p class="s">${esc(appVersionLabel())} · schema v${SCHEMA_VERSION}</p>`;
   const setS = (k, v) => { s[k] = v; persist(); applySettings(); };
   $('#theme').onchange = e => setS('theme', e.target.value);
   $('#unit').onchange = e => setS('unit', e.target.value);
@@ -583,4 +584,10 @@ function viewAudit() {
 $('#unitBtn').onclick = () => { const i = UNITS.findIndex(u => u[0] === unit()); db.settings.unit = UNITS[(i + 1) % UNITS.length][0]; persist(); render(); };
 window.addEventListener('storage', e => { if (e.key === 'measureledger.v1') { db = load(); render(); } });
 render();
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(e => console.warn('SW', e));
+const verEl = document.querySelector('#appVer');
+if (verEl) verEl.textContent = appVersionLabel();
+if (globalThis.caches?.keys) caches.keys().then(keys => {
+  const hint = updateHint(APP_VERSION, keys);
+  if (hint && verEl) verEl.textContent = `${appVersionLabel()} — ${hint}`;
+}).catch(() => {});
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js', { type: 'module' }).catch(e => console.warn('SW', e));
