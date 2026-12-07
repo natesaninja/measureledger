@@ -3,6 +3,7 @@ import { newRoom, solveRoom, snapPoint, planSVG, planSquareness, wallName, wallC
 import { planDXF } from './dxf.js';
 import { parseLength } from './units.js';
 import { closureWarning, dependentMismatches, distributeClosure, ensureTurns, presetShape, syncShape } from './shape.js';
+import { applyLaser, parseScanFile, scanLaserDelta, setUseLaser } from './scan-import.js';
 import { dropOutlier, pushDistance } from './repeat.js';
 import { checkPlausible } from './sanity.js';
 
@@ -27,7 +28,8 @@ export function viewPlan(ctx, app, projectId) {
   app.innerHTML = `<div class="row no-print"><a class="btn fix" href="#/p/${projectId}">←</a><h1 style="margin:0">${esc(p.name)} · Plan</h1></div>
   <div class="row no-print"><select id="flSel">${floors.map(f => `<option ${f === st.floor ? 'selected' : ''}>${esc(f)}</option>`).join('')}<option value="__new">＋ New floor…</option></select>
    <select id="rmSel">${onFloor.map(r => `<option value="${r.id}" ${r.id === st.roomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('') || '<option value="">(no rooms)</option>'}</select>
-   <button class="primary fix" id="newRoom">＋ Room</button></div>
+   <button class="primary fix" id="newRoom">＋ Room</button>
+   <label class="btn fix">Import scan<input id="scanFile" type="file" accept=".dxf,.json,.DXF,.JSON,application/json,application/dxf,.txt" hidden></label></div>
   ${room ? `<div class="row no-print"><button class="chip ${st.mode === 'draw' ? 'primary' : ''}" id="mDraw">✎ Draw walls</button><button class="chip ${st.mode === 'select' ? 'primary' : ''}" id="mSel">☝ Select wall</button><button class="chip ${st.mode === 'measure' ? 'primary' : ''}" id="mMeas">◎ Measure walls</button>
    <button class="chip" id="undoPt">↶ Point</button>${!room.closed && room.pts.length >= 3 ? '<button class="chip" id="closeRm">⬠ Close room</button>' : ''}${room.closed ? '<button class="chip" id="openRm">Reopen</button>' : ''}
    <label class="chip" style="margin:0;color:var(--fg)"><input type="checkbox" id="right" ${st.right !== false ? 'checked' : ''} style="width:auto;min-height:0"> 90° corners</label>
@@ -95,6 +97,36 @@ export function viewPlan(ctx, app, projectId) {
     db.rooms.push(nr); st.roomId = nr.id; st.floor = nr.floor; st.mode = nr.closed ? 'select' : 'draw'; st.wall = nr.closed ? 0 : null;
     ctx.log('create', 'room', nr.id, `Created room "${nr.name}"`, projectId); ctx.persist(); rerender();
   };
+  app.querySelector('#scanFile').onchange = async e => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    let text;
+    try { text = await file.text(); } catch { return ctx.toast('Could not read that file'); }
+    const parsed = parseScanFile(text, file.name);
+    if (!parsed.ok) return ctx.toast(parsed.error);
+    let cursor = allV.length ? b.maxX + 1 : 0;
+    for (const src of parsed.rooms) {
+      const floor = src.story ? `Story ${src.story}` : (st.floor || 'Ground');
+      const width = src.pts.reduce((m, p) => Math.max(m, p.x), 0);
+      const nr = newRoom({
+        projectId, name: src.name, floor, height: src.height || 2.44,
+        pts: src.pts, closed: true, turns: src.turns, walls: src.walls, openings: src.openings,
+        offset: { x: cursor, y: 0 }, notes: parsed.format === 'dxf' ? 'Imported from a floor-plan DXF' : 'Imported from RoomPlan',
+      });
+      nr.scanSource = parsed.format;
+      db.rooms.push(nr);
+      cursor += width + 1;
+      st.roomId = nr.id;
+      st.floor = nr.floor;
+      ctx.log('import', 'room', nr.id, `Imported “${nr.name}” from a scan`, projectId);
+    }
+    st.mode = 'select'; st.wall = 0;
+    ctx.setRooms?.(db.rooms);
+    ctx.persist();
+    ctx.toast(`Imported ${parsed.rooms.length} room${parsed.rooms.length === 1 ? '' : 's'}`);
+    rerender();
+  };
   if (room) {
     app.querySelector('#mDraw').onclick = () => { st.mode = 'draw'; st.wall = null; st.bucket = { shots: [] }; rerender(); };
     app.querySelector('#mSel').onclick = () => { st.mode = 'select'; st.bucket = { shots: [] }; rerender(); };
@@ -122,6 +154,7 @@ export function viewPlan(ctx, app, projectId) {
    ${sol.diagonals.map((d, i) => `<p class="s">Diagonal ${wallName(d.a)}→${wallName(d.b)}: plan ${d.plan != null ? fl(d.plan) : '?'}${d.measured != null ? ` · measured ${fl(d.measured)} · <b class="${Math.abs(d.diff) <= 0.006 ? 'ok' : 'bad'}">Δ ${fl(d.diff)}</b>` : ''} <button class="chip" data-deldiag="${i}">✕</button></p>`).join('')}</div>
   ${wi ? `<div class="card"><h2 style="margin-top:0">Wall ${esc(wi.label)} — ${fl(wi.length)} ${wi.assigned ? '<span class="tag">measured</span>' : '<span class="tag">drawn</span>'}</h2>
    ${wd.derived ? '<p class="s">Filled from the other right-angle walls.</p>' : ''}
+   ${(() => { if (!(wd.scanLength > 0)) return ''; const laser = wd.laserLength > 0 ? wd.laserLength : null; const delta = laser ? scanLaserDelta(wd.scanLength, laser, ctx.unit()) : null; return `<p class="s">Scan ${esc(fl(wd.scanLength))}${laser ? ` · laser ${esc(fl(laser))} · Δ ${esc(fl(delta.diff))}` : ' · no laser yet'}</p>${delta?.flag ? `<p class="warn-inline">Scan and laser differ by ${esc(fl(delta.diff))}. The limit is ${esc(fl(delta.threshold))}.</p>` : ''}${laser ? `<label class="chip" style="margin:0;color:var(--fg)"><input type="checkbox" id="useLaser" ${wd.useLaser !== false ? 'checked' : ''} style="width:auto;min-height:0"> Use the laser for this wall</label>` : ''}`; })()}
    ${st.mode === 'measure' ? `<p class="s">${st.bucket?.held ? 'Shots differ. Keep the average, drop the odd one, or reshoot.' : `Shot ${(st.bucket?.shots?.length || 0)} of ${ctx.shotsPer?.() || 1}. Press measure, or type the length.`}${st.bucket?.shots?.length ? ` ${st.bucket.shots.map(s => esc(fl(s.value))).join(' · ')}` : ''}</p>${st.bucket?.held ? `<p class="warn-inline">${esc(st.bucket.warning?.message || 'Shots differ')} <button type="button" id="shotKeep">Keep</button> <button type="button" id="shotReshoot">Reshoot</button>${st.bucket.warning?.code === 'shot-outlier' ? ' <button type="button" id="shotDrop">Drop</button>' : ''}</p>` : ''}` : ''}
    ${wd.length && !wd.checked && checkPlausible(wd.length).length ? `<p class="warn-inline">${esc(checkPlausible(wd.length).map(x => x.message).join(' '))} <button type="button" id="lenKeep">Keep</button> <button type="button" id="lenReshoot">Reshoot</button></p>` : ''}
    <div class="grid2"><div><label>Label</label><input id="wLabel" value="${esc(wd.label || '')}" placeholder="${wallName(w)}"></div>
@@ -149,7 +182,10 @@ export function viewPlan(ctx, app, projectId) {
   });
   side.querySelector('#reWall')?.addEventListener('click', () => {
     const i = st.wall ?? Math.max(0, wallCount(room) - 1);
-    room.walls[i] = { ...(room.walls[i] || {}), length: null, derived: false, measId: null, checked: false };
+    const prev = room.walls[i] || {};
+    room.walls[i] = prev.scanLength > 0
+      ? { ...prev, laserLength: null, useLaser: false, length: prev.scanLength, derived: false, measId: null, checked: false }
+      : { ...prev, length: null, derived: false, measId: null, checked: false };
     st.wall = i; st.mode = 'measure'; st.bucket = { shots: [] };
     syncShape(room); save(`Reshoot wall ${wallName(i)}`);
   });
@@ -163,7 +199,9 @@ export function viewPlan(ctx, app, projectId) {
   side.querySelectorAll('[data-deldiag]').forEach(bt => bt.onclick = () => { room.diagonals.splice(+bt.dataset.deldiag, 1); save(); });
   function acceptWall(meters) {
     const i = st.wall ?? 0;
-    room.walls[i] = { ...(room.walls[i] || {}), length: meters, derived: false, measId: null, checked: checkPlausible(meters).length === 0 };
+    const prev = room.walls[i] || {};
+    const next = prev.scanLength > 0 ? applyLaser(prev, meters) : { ...prev, length: meters, derived: false, measId: null };
+    room.walls[i] = { ...next, checked: checkPlausible(meters).length === 0 };
     st.bucket = { shots: [] };
     syncShape(room);
     const n = wallCount(room);
@@ -184,11 +222,21 @@ export function viewPlan(ctx, app, projectId) {
       wd.label = side.querySelector('#wLabel').value.trim(); const mid = side.querySelector('#wMeas').value, lv = side.querySelector('#wLen').value.trim();
       const turn = +side.querySelector('#wTurn').value;
       if (room.turns && Number.isFinite(turn)) room.turns[w] = turn;
-      if (lv) { const p = num(lv); if (!p) return ctx.toast('Cannot parse length'); wd.length = p.meters; wd.derived = false; wd.measId = null; wd.checked = !checkPlausible(p.meters).length; } else { wd.length = null; wd.derived = false; wd.measId = mid || null; }
+      if (lv) { const p = num(lv); if (!p) return ctx.toast('Cannot parse length'); if (wd.scanLength > 0) Object.assign(wd, applyLaser(wd, p.meters)); else { wd.length = p.meters; wd.derived = false; wd.measId = null; } wd.checked = !checkPlausible(p.meters).length; } else if (!(wd.scanLength > 0)) { wd.length = null; wd.derived = false; wd.measId = mid || null; } else { wd.measId = mid || null; }
       syncShape(room);
       save(`Wall ${wallName(w)} of "${room.name}" set to ${wd.length != null || wd.measId ? fl(wd.length ?? lookup(wd.measId)) : 'drawn'}`);
     };
-    const clearWall = () => { wd.length = null; wd.derived = false; wd.measId = null; wd.checked = false; st.bucket = { shots: [] }; syncShape(room); save(`Reshoot wall ${wallName(w)}`); };
+    side.querySelector('#useLaser')?.addEventListener('change', e => {
+      Object.assign(wd, setUseLaser(wd, e.target.checked));
+      syncShape(room);
+      save(wd.useLaser ? `Wall ${wallName(w)} uses the laser` : `Wall ${wallName(w)} uses the scan`);
+    });
+    const clearWall = () => {
+      if (wd.scanLength > 0) { wd.laserLength = null; wd.useLaser = false; wd.length = wd.scanLength; }
+      else wd.length = null;
+      wd.derived = false; wd.measId = null; wd.checked = false; st.bucket = { shots: [] };
+      syncShape(room); save(`Reshoot wall ${wallName(w)}`);
+    };
     side.querySelector('#lenKeep')?.addEventListener('click', () => { wd.checked = true; save(); });
     side.querySelector('#lenReshoot')?.addEventListener('click', clearWall);
     side.querySelector('#shotKeep')?.addEventListener('click', () => { const v = st.bucket?.settled?.value; if (v > 0) acceptWall(v); });

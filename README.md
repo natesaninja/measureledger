@@ -41,6 +41,7 @@ The Bluetooth screen when the API is missing. Bluefy on iOS, or Chrome or Edge o
 **Plans** (`#/plan/:id`)
 
 - SVG sketch from a rectangle, L, U, or T, or a free polygon. Corners start at 90°. Several rooms and floors.
+- Import a Polycam 2D floor-plan DXF, or an Apple RoomPlan JSON file, from the Files picker. Walls, doors, and windows become a plan. Furniture is left out. Each wall keeps its scan length. A later S50 shot (or a typed length) is kept beside it, and the laser is used for the plan unless that wall is toggled back. A difference wider than 1% of the scan, or 1 in / 25 mm, is flagged.
 - Measure walls one at a time from the S50, or type them. Right-angle rooms fill the last two walls and warn when the outline misses closing by more than 0.5% of the perimeter or 1 in (25 mm).
 - Area, perimeter, volume, gross and net wall area. Openings are subtracted.
 - Squareness from diagonals. Export SVG, PNG, DXF (2D or extruded), and a points CSV.
@@ -122,7 +123,7 @@ Opening `index.html` via `file://` will not work. ES modules and the service wor
 
 Push to a repository, then Settings → Pages → deploy from branch `main`, folder `/`. Paths are relative, so the app works under `/<repo>/`. Serve it with https if a phone should use Bluetooth; an `http://192.168…` address is not a secure context.
 
-On every release, bump `APP_VERSION` in `js/version.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.17`, derived from that constant. Decimal feet show three places, including trailing zeros (`4.100 ft`), the same way the S50 screen does. Feet-and-inches and metric lengths are unchanged. DXF coordinates stay at full precision.
+On every release, bump `APP_VERSION` in `js/version.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.18`, derived from that constant. Decimal feet show three places, including trailing zeros (`4.100 ft`), the same way the S50 screen does. Feet-and-inches and metric lengths are unchanged. DXF coordinates stay at full precision.
 
 ## Releases
 
