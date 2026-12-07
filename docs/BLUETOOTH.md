@@ -35,7 +35,7 @@ That write is deliberate. ImageMeter documents that the first app to pair one of
 3. Open MeasureLedger in Chrome or Edge (Android, Windows, macOS, ChromeOS) or in Bluefy on iOS. The page must be `https` or `localhost`.
 4. More → Bluetooth lab → **Find my S50**. The short list is Tuya services and the name prefixes above. **Show all devices** is the wide list.
 5. In Bluefy the rows are often unnamed. Open the chooser once with the meter off and once with it on. The row that appears only when the meter is on is the S50.
-6. Take a known distance. Download the log. Every failure line has `step`, `name`, `message`, and `code`. A Tuya service UUID in the log confirms the transport. The hex that follows is still encrypted.
+6. Take a known distance. Copy, share, or download the log. Bluefy ignores the download link, so use Copy or Share there; Download on that browser shows the log in a text box instead. Compact view hides the long service-UUID list. Every failure line has `step`, `name`, `message`, and `code`. A Tuya service UUID in the log confirms the transport. The hex that follows is still encrypted.
 
 Hand entry, paste, and CSV import do not use Bluetooth. They stay available when the API is missing.
 

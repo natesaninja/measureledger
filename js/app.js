@@ -4,7 +4,7 @@ import { newProject, newMeasurement, MODES, KINDS, migrate, validateBackup, uid,
 import { load, save, log, backup, filterMeasurements, compareByLabel, comparableLabels, backupDue } from './store.js';
 import { openMedia, memoryMedia, exportMedia, importMedia } from './media.js';
 import { FORMS, fillForm } from './forms.js';
-import { bleAvailability, bleErrorRecord, bleSupported, S50_FIND_TIPS, scan } from './ble.js';
+import { anchorDownloadWorks, bleAvailability, bleErrorRecord, bleLogDocument, bleSupported, copyLogText, formatLogLines, S50_FIND_TIPS, scan, shareLogText } from './ble.js';
 import { toCSV, parseImport } from './csv.js';
 import { TEMPLATES } from './templates.js';
 
@@ -437,12 +437,18 @@ function viewBLE() {
    <ol>${S50_FIND_TIPS.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
    <p class="s"><a href="#/">Enter readings by hand</a> anytime. That does not use Bluetooth.</p></div>
    <div id="bBanner" class="card banner" hidden role="alert"></div>
-   <div class="row"><button class="primary" id="bFind">Find my S50…</button><button id="bAll">Show all devices…</button><button id="bStop" disabled>Disconnect</button><button id="bSave">Download log</button></div><pre id="bLog" class="log" aria-live="polite"></pre>`;
-  let sess = null; let attempt = 0; const pre = $('#bLog');
+   <div class="row"><button class="primary" id="bFind">Find my S50…</button><button id="bAll">Show all devices…</button><button id="bStop" disabled>Disconnect</button></div>
+   <div class="row"><button id="bCopy">Copy log</button><button id="bShare">Share log</button><button id="bSave">Download log</button><button class="chip" id="bCompact" aria-pressed="true">Compact</button></div>
+   <pre id="bLog" class="log" aria-live="polite"></pre>
+   <textarea id="bDump" class="log" readonly hidden aria-label="Bluetooth log"></textarea>`;
+  let sess = null; let attempt = 0; let compact = true; const pre = $('#bLog');
+  const renderLog = () => { pre.textContent = formatLogLines(logs, { compact }); pre.scrollTop = pre.scrollHeight; };
+  const revealLog = message => {
+    const ta = $('#bDump'); ta.hidden = false; ta.value = bleLogDocument(logs); ta.focus(); ta.select(); toast(message);
+  };
   const L = e => {
     logs.push({ at: now(), ...e });
-    pre.textContent += `${new Date().toLocaleTimeString()} ${e.t} ${JSON.stringify({ ...e, t: undefined })}\n`;
-    pre.scrollTop = pre.scrollHeight;
+    renderLog();
     if (e.t === 'disconnected') { $('#bStop').disabled = true; showBleBanner(e.msg, 'warn'); }
     else if (e.t === 'notice') showBleBanner(e.msg, 'info');
     else if (e.t === 'error') showBleBanner(e.msg, 'error');
@@ -470,7 +476,36 @@ function viewBLE() {
     try { sess?.disconnect(); } catch (e) { L(bleErrorRecord(e, 'gatt.disconnect', sess?.device)); return; }
     $('#bStop').disabled = true; showBleBanner('Disconnected.', 'info');
   };
-  $('#bSave').onclick = () => download(`ble-log_${stamp()}.json`, JSON.stringify(logs, null, 1), 'application/json');
+  $('#bCompact').onclick = () => {
+    compact = !compact;
+    $('#bCompact').setAttribute('aria-pressed', compact ? 'true' : 'false');
+    $('#bCompact').textContent = compact ? 'Compact' : 'Full';
+    renderLog();
+  };
+  const logName = () => `ble-log_${stamp()}`;
+  $('#bCopy').onclick = async () => {
+    const text = bleLogDocument(logs);
+    const res = await copyLogText(text);
+    if (res.ok) toast('Log copied.');
+    else revealLog("Couldn't copy. The log is in the box below — select it and copy.");
+  };
+  $('#bShare').onclick = async () => {
+    const text = bleLogDocument(logs);
+    const res = await shareLogText(text, `${logName()}.txt`);
+    if (res.ok) toast(res.via === 'file' ? 'Share sheet opened with a .txt file.' : 'Share sheet opened with the log text.');
+    else if (res.error === 'cancelled') toast('Share cancelled.');
+    else if (res.error === 'share-unavailable') revealLog("This browser can't share. The log is in the box below — select it and copy.");
+    else revealLog("Couldn't share. The log is in the box below — select it and copy.");
+  };
+  $('#bSave').onclick = () => {
+    const text = bleLogDocument(logs);
+    if (!anchorDownloadWorks(navigator.userAgent || '')) {
+      revealLog("This browser doesn't save downloads. The log is selected below — use Copy or Share.");
+      return;
+    }
+    download(`${logName()}.json`, text, 'application/json');
+    toast('Download started. If no file appears, use Copy or Share.');
+  };
 }
 
 // ---------- Settings / data ----------

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  bleAvailability, bleErrorFacts, bleErrorRecord, characteristicProps, deviceRequestOptions, explainBleError,
-  isBluefy, scan, serviceNote, S50_FIND_TIPS, S50_NAME_PREFIXES, S50_TRANSPORTS, TUYA_COMPANY_ID,
+  anchorDownloadWorks, bleAvailability, bleErrorFacts, bleErrorRecord, bleLogDocument, characteristicProps,
+  compactLogEntry, copyLogText, deviceRequestOptions, explainBleError, formatLogLines, isBluefy, scan,
+  serviceNote, shareLogText, S50_FIND_TIPS, S50_NAME_PREFIXES, S50_TRANSPORTS, TUYA_COMPANY_ID,
 } from '../js/ble.js';
 
 const fail = (name, message) => Object.assign(new Error(message), { name });
@@ -257,4 +258,71 @@ test('per-UUID discovery still runs when getPrimaryServices throws, and nothing 
   assert.deepEqual(writes, []);
   session.disconnect();
   assert.deepEqual(writes, ['disconnect']);
+});
+
+test('log export: compact view, copy, share, and Bluefy downloads', async () => {
+  const services = [
+    '0000ffe0-0000-1000-8000-00805f9b34fb', '0000fff0-0000-1000-8000-00805f9b34fb', '0000ffb0-0000-1000-8000-00805f9b34fb',
+    '6e400001-b5a3-f393-e0a9-e50e24dcca9e', '0000180a-0000-1000-8000-00805f9b34fb', '0000180f-0000-1000-8000-00805f9b34fb',
+    '0000fee7-0000-1000-8000-00805f9b34fb', '0000ae30-0000-1000-8000-00805f9b34fb',
+    '0000a201-0000-1000-8000-00805f9b34fb', '0000fd50-0000-1000-8000-00805f9b34fb',
+  ];
+  const entry = { at: '2026-12-07T17:37:55.000Z', t: 'request', acceptAllDevices: true, optionalServices: services };
+  const compact = compactLogEntry(entry);
+  assert.equal(compact.optionalServices, '10 services: ffe0, fff0, ffb0, nus, 180a, 180f, fee7, ae30, a201, fd50');
+  assert.equal(entry.optionalServices.length, 10);
+  const lines = formatLogLines([entry], { compact: true, time: () => '12:37:55 PM' });
+  assert.match(lines, /^12:37:55 PM request /);
+  assert.equal(lines.includes('0000ffe0-0000-1000-8000-00805f9b34fb'), false);
+  assert.match(formatLogLines([entry], { compact: false, time: () => '12:37:55 PM' }), /0000fd50-0000-1000-8000-00805f9b34fb/);
+  const doc = bleLogDocument([entry]);
+  assert.match(doc, /0000a201-0000-1000-8000-00805f9b34fb/);
+  assert.equal(anchorDownloadWorks('Mozilla/5.0 Chrome'), true);
+  assert.equal(anchorDownloadWorks('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Bluefy'), false);
+  assert.equal(anchorDownloadWorks('Mozilla/5.0 (iPad)'), false);
+
+  const copied = [];
+  const clip = await copyLogText('hello', { navigator: { clipboard: { writeText: async t => { copied.push(t); } } } });
+  assert.deepEqual(clip, { ok: true, via: 'clipboard' });
+  assert.deepEqual(copied, ['hello']);
+
+  let selected = false;
+  const docEnv = {
+    body: { appendChild() {}, },
+    createElement() {
+      return { value: '', style: {}, setAttribute() {}, focus() {}, select() { selected = true; }, remove() {} };
+    },
+    execCommand(cmd) { return cmd === 'copy'; },
+  };
+  const fallback = await copyLogText('via-old', { navigator: { clipboard: { writeText: async () => { throw new Error('denied'); } } }, document: docEnv });
+  assert.equal(fallback.ok, true);
+  assert.equal(fallback.via, 'execCommand');
+  assert.equal(selected, true);
+  const neither = await copyLogText('x', { navigator: {}, document: {} });
+  assert.equal(neither.ok, false);
+
+  class FakeFile { constructor(bits, name, opts) { this.bits = bits; this.name = name; this.opts = opts; } }
+  const shared = [];
+  const fileShare = await shareLogText('log body', 'ble-log_2026-12-07.txt', {
+    File: FakeFile,
+    navigator: {
+      canShare(data) { return Array.isArray(data.files) && data.files[0].name.endsWith('.txt'); },
+      share: async data => { shared.push(data); },
+    },
+  });
+  assert.equal(fileShare.via, 'file');
+  assert.equal(shared[0].files[0].name, 'ble-log_2026-12-07.txt');
+  assert.equal(shared[0].text, 'log body');
+  const textShare = await shareLogText('log body', 'ble-log.txt', {
+    navigator: { canShare: () => false, share: async data => { shared.push(data); } },
+  });
+  assert.equal(textShare.via, 'text');
+  assert.equal(shared[1].text, 'log body');
+  const cancelled = await shareLogText('log body', 'ble-log.txt', {
+    navigator: { share: async () => { throw Object.assign(new Error('abort'), { name: 'AbortError' }); } },
+  });
+  assert.equal(cancelled.error, 'cancelled');
+  assert.equal(cancelled.ok, false);
+  const missing = await shareLogText('log body', 'ble-log.txt', { navigator: {} });
+  assert.equal(missing.error, 'share-unavailable');
 });

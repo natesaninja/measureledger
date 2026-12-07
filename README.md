@@ -90,7 +90,7 @@ Two public GATT layouts exist. Both service UUIDs are passed in `optionalService
 
 The FD50 characteristics use Tuya's base UUID (`…00805f9b07d0`), not the Bluetooth base (`…00805f9b34fb`). Which of the two an S50 actually exposes was not confirmed on hardware here. Older UART-style services are still requested so a different meter is not invisible, but they are not the S50 protocol.
 
-After connect, the lab reads what is readable and subscribes to notifications. It also asks for each service UUID on its own, because Bluefy's `getPrimaryServices()` with no argument can come back empty. Encrypted frames are logged as hex. `guessDecodes()` is only a hint for plaintext and is not treated as an S50 distance. A failure line in the log names the step (`requestDevice`, `gatt.connect`, `getPrimaryServices`, `getPrimaryService`, `getCharacteristics`, `readValue`, `startNotifications`) and the raw `name`, `message`, and `code`. Bluefy's cancelled chooser is the number `2`, not a `NotFoundError`. A normal session is: meter on, Smart Life closed, Find my S50, pick the device, take a shot, download the log.
+After connect, the lab reads what is readable and subscribes to notifications. It also asks for each service UUID on its own, because Bluefy's `getPrimaryServices()` with no argument can come back empty. Encrypted frames are logged as hex. `guessDecodes()` is only a hint for plaintext and is not treated as an S50 distance. A failure line in the log names the step (`requestDevice`, `gatt.connect`, `getPrimaryServices`, `getPrimaryService`, `getCharacteristics`, `readValue`, `startNotifications`) and the raw `name`, `message`, and `code`. Bluefy's cancelled chooser is the number `2`, not a `NotFoundError`. A normal session is: meter on, Smart Life closed, Find my S50, pick the device, take a shot, then copy, share, or download the log. Bluefy ignores the download link, so Copy and Share are the way off the phone. Compact view collapses the long service list so the log can be read on screen.
 
 `requestDevice()` has to run in the same tap that the user made. The lab calls it directly. Waiting on a dynamic `import()` first is what made Chrome reject the chooser with a user-gesture error.
 
@@ -109,7 +109,7 @@ Opening `index.html` via `file://` will not work. ES modules and the service wor
 
 Push to a repository, then Settings → Pages → deploy from branch `main`, folder `/`. Paths are relative, so the app works under `/<repo>/`. Serve it with https if a phone should use Bluetooth; an `http://192.168…` address is not a secure context.
 
-On every release, bump `CACHE` in `sw.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.2`.
+On every release, bump `CACHE` in `sw.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.3`.
 
 ## Tech stack
 
