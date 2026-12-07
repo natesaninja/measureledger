@@ -1,7 +1,7 @@
-// Mileseey S50 Bluetooth.
-// The S50 is a Smart Life / Tuya meter. Its measurement frames are encrypted, and the first app
-// that pairs it can lock other apps out. This module discovers and logs GATT traffic. It never
-// writes a pairing or session key.
+import { APP_VERSION } from './version.js';
+
+// Mileseey S50 Bluetooth. FFF0 serial, FFF1 APP:DIST notifications.
+// Never write the TI OAD firmware service.
 
 /** Adapter interface (see docs/BLUETOOTH.md):
  *  { id, name, match(device)->bool, optionalServices:[uuid], decode(serviceUuid, charUuid, DataView) -> {meters, mode?}|null } */
@@ -532,9 +532,9 @@ export async function writeFff2(characteristic, bytes, log = () => {}, device) {
   return { sent: true, hex };
 }
 
-/** Pretty JSON for copy, share, and download. */
-export function bleLogDocument(logs) {
-  return JSON.stringify(logs, null, 1);
+/** Pretty JSON for copy, share, and download. The version is the first entry. */
+export function bleLogDocument(logs, version = APP_VERSION) {
+  return JSON.stringify([{ t: 'version', app: 'MeasureLedger', version }, ...(logs || [])], null, 1);
 }
 
 /** Bluefy and other iOS WKWebViews ignore <a download>. Desktop browsers do not. */
