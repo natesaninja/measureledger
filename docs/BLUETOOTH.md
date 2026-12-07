@@ -16,11 +16,13 @@ Which of the two Tuya layouts a given S50 exposes was **not** confirmed on hardw
 `js/ble.js` exports:
 
 - `bleAvailability()` — feature detection. It is supported only when `navigator.bluetooth.requestDevice` exists and the page is a secure context (`https` or `localhost`). The user agent is not consulted. Bluefy on an iPhone reports an iPhone user agent and still provides the API, so it is allowed through. Safari, Chrome, and Firefox on iOS, and Firefox on desktop, do not provide the API, and the projects screen, Settings, and `#/ble` say so.
-- `explainBleError()` — maps the chooser being closed, Bluetooth off or missing, a lost user gesture, a non-secure page, and GATT `NetworkError` / `InvalidStateError` to a sentence a person can act on.
-- `deviceRequestOptions()` — `{ acceptAllDevices: true, optionalServices }`. There is no name prefix. An S50 may advertise as Mileseey, S50, or with a blank name. Web Bluetooth hides any service that is not listed in `optionalServices` (or in a filter), which is why the Tuya services have to be named before `requestDevice()`.
-- `scan(log)` — must be called directly from the tap that opens the chooser. An `await import()` before `requestDevice()` drops the user-gesture token and Chrome rejects the chooser. The module is imported with the app for that reason.
+- `explainBleError()` — maps the chooser being closed, Bluetooth off or missing, a lost user gesture, a non-secure page, and GATT `NetworkError` / `InvalidStateError` to a sentence. Bluefy rejects a cancelled chooser with the number `2` rather than a `NotFoundError` (the same check the Joy-Con Web Bluetooth demo uses). The sentence says that, and the log still stores the raw name, message, and code.
+- `deviceRequestOptions({ mode })` — `all` is `{ acceptAllDevices: true, optionalServices }`. `s50` is an OR of separate filters: service `a201`, service `fd50`, and name prefixes `Mileseey` / `S50` / `MS` (plus the other casings, because `namePrefix` is case-sensitive). On Chrome and Edge a further filter matches Tuya company id `0x07D0`. One filter object is an AND, so those fields are not combined. `optionalServices` is always the full candidate list, because a device that matched only a name still has to grant the GATT services.
+- `scan(log, env, mode)` — must be called directly from the tap that opens the chooser. An `await import()` before `requestDevice()` drops the user-gesture token and Chrome rejects the chooser. The module is imported with the app for that reason.
 
-`scan` connects, lists primary services (and, if that list comes back empty, asks again for each Tuya service), reads characteristics that allow read, and subscribes to notify/indicate. Read and subscribe failures are logged. It **never writes** a pairing or session command.
+`scan` logs each step that succeeds (device chosen, with name and id, GATT connected, `getPrimaryServices` result, then every service with its characteristics and properties). It also calls `getPrimaryService(uuid)` for every requested UUID that the bulk list did not already return, and logs each hit or miss on its own. Read and subscribe failures are logged with the step name and the raw error. It **never writes** a pairing or session command.
+
+Bluefy and `manufacturerData`: two independent reports (the Joy-Con demo, and SmartParks' BLE settings app) say a `manufacturerData` filter matches nothing in Bluefy, and putting it in the same filter as a name hides devices that the name would have matched. Find my S50 therefore omits that filter when the user agent contains `Bluefy`. Chrome and Edge keep it. If some other browser throws a `TypeError` / `NotSupportedError` that mentions the filter, the lab logs that error and retries once without `manufacturerData`. A cancelled chooser (including Bluefy's `2`) is not retried.
 
 That write is deliberate. ImageMeter documents that the first app to pair one of these lasers stores a six-character key on the meter, and that on at least the D5, D5T, and D9 Pro the laser will not go back to Smart Life afterward. The S50 is the same generation. Pairing it from an untested client could lock Nathan's meter to this browser.
 
@@ -31,8 +33,9 @@ That write is deliberate. ImageMeter documents that the first app to pair one of
 1. Close Smart Life. The meter accepts one connection; a second one fails or stays silent.
 2. Turn the S50 on and make sure its Bluetooth icon is showing.
 3. Open MeasureLedger in Chrome or Edge (Android, Windows, macOS, ChromeOS) or in Bluefy on iOS. The page must be `https` or `localhost`.
-4. More → Bluetooth lab → Scan & connect, and pick the meter.
-5. Take a known distance. Download the log. A Tuya service UUID in the log confirms the transport. The hex that follows is still encrypted.
+4. More → Bluetooth lab → **Find my S50**. The short list is Tuya services and the name prefixes above. **Show all devices** is the wide list.
+5. In Bluefy the rows are often unnamed. Open the chooser once with the meter off and once with it on. The row that appears only when the meter is on is the S50.
+6. Take a known distance. Download the log. Every failure line has `step`, `name`, `message`, and `code`. A Tuya service UUID in the log confirms the transport. The hex that follows is still encrypted.
 
 Hand entry, paste, and CSV import do not use Bluetooth. They stay available when the API is missing.
 

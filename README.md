@@ -79,7 +79,7 @@ Closing the device list, turning Bluetooth off, or dropping the GATT link each g
 
 The S50 is not a serial laser. Public notes (ImageMeter's Smart Life write-up, Tuya's BLE porting guide, FCC ID 2AEOGS50) put it in Mileseey's encrypted Smart Life generation, with the D5T and D9 Pro. The first app that pairs it stores a six-character key on the laser. Later connections have to present that key. On some models in this generation the pairing cannot be undone, and Smart Life then refuses the meter. MeasureLedger therefore never sends a pairing write.
 
-Two public GATT layouts exist. Both service UUIDs are passed in `optionalServices`, because Web Bluetooth will not return a service it was not asked for. There is no name filter (`acceptAllDevices`), so a meter that advertises as "Mileseey", "S50", or with a blank name can still be chosen.
+Two public GATT layouts exist. Both service UUIDs are passed in `optionalServices`, because Web Bluetooth will not return a service it was not asked for. **Find my S50** narrows the chooser with separate filters (OR): service `a201`, service `fd50`, and name prefixes `Mileseey`, `S50`, and `MS`. Chrome and Edge also match Tuya's manufacturer id `0x07D0`. Bluefy does not apply `manufacturerData` filters, so that one is left off there. **Show all devices** is the wide list. In Bluefy the rows are often unnamed; compare the list with the meter off and on.
 
 | | Classic Tuya BLE | TuyaOS FD50 |
 |---|---|---|
@@ -90,7 +90,7 @@ Two public GATT layouts exist. Both service UUIDs are passed in `optionalService
 
 The FD50 characteristics use Tuya's base UUID (`…00805f9b07d0`), not the Bluetooth base (`…00805f9b34fb`). Which of the two an S50 actually exposes was not confirmed on hardware here. Older UART-style services are still requested so a different meter is not invisible, but they are not the S50 protocol.
 
-After connect, the lab reads what is readable and subscribes to notifications. Encrypted frames are logged as hex. `guessDecodes()` is only a hint for plaintext and is not treated as an S50 distance. A normal session is: meter on, Smart Life closed, Scan & connect, pick the device, take a shot, download the log.
+After connect, the lab reads what is readable and subscribes to notifications. It also asks for each service UUID on its own, because Bluefy's `getPrimaryServices()` with no argument can come back empty. Encrypted frames are logged as hex. `guessDecodes()` is only a hint for plaintext and is not treated as an S50 distance. A failure line in the log names the step (`requestDevice`, `gatt.connect`, `getPrimaryServices`, `getPrimaryService`, `getCharacteristics`, `readValue`, `startNotifications`) and the raw `name`, `message`, and `code`. Bluefy's cancelled chooser is the number `2`, not a `NotFoundError`. A normal session is: meter on, Smart Life closed, Find my S50, pick the device, take a shot, download the log.
 
 `requestDevice()` has to run in the same tap that the user made. The lab calls it directly. Waiting on a dynamic `import()` first is what made Chrome reject the chooser with a user-gesture error.
 
@@ -109,7 +109,7 @@ Opening `index.html` via `file://` will not work. ES modules and the service wor
 
 Push to a repository, then Settings → Pages → deploy from branch `main`, folder `/`. Paths are relative, so the app works under `/<repo>/`. Serve it with https if a phone should use Bluetooth; an `http://192.168…` address is not a secure context.
 
-On every release, bump `CACHE` in `sw.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.1`.
+On every release, bump `CACHE` in `sw.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.2`.
 
 ## Tech stack
 

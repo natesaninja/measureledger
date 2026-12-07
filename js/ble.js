@@ -54,6 +54,20 @@ const SERVICE_NOTES = {
   '0000180f-0000-1000-8000-00805f9b34fb': 'Battery.',
 };
 
+/** Bluetooth SIG company id for Tuya. Web Bluetooth's manufacturerData filter takes this number, not the on-air byte order. */
+export const TUYA_COMPANY_ID = 0x07d0;
+
+/** namePrefix is case-sensitive. Mileseey, S50, and MS are the prefixes to try; the other casings are the same prefixes. */
+export const S50_NAME_PREFIXES = ['Mileseey', 'MILESEEY', 'MiLESEEY', 'S50', 's50', 'MS'];
+
+export const S50_FIND_TIPS = [
+  'Turn the meter on and wait until the Bluetooth icon is showing on its screen.',
+  'Fully close Smart Life (swipe it away). The meter keeps only one Bluetooth connection.',
+  'Find my S50 lists devices advertising Tuya service a201 or fd50, or whose name starts with Mileseey, S50, or MS. Chrome and Edge also match Tuya manufacturer id 0x07D0. Bluefy does not apply manufacturerData filters, so that check is skipped there.',
+  'Rows are often unnamed in Bluefy. Open the list once with the meter off and once with it on. The row that shows up only when the meter is on is the S50.',
+  'Show all devices is the wide list, for when the meter is not in the short one.',
+];
+
 export const canonicalUuid = u => String(u || '').trim().toLowerCase();
 export function serviceNote(uuid) { return SERVICE_NOTES[canonicalUuid(uuid)] || ''; }
 export function isTuyaService(uuid) { return S50_TRANSPORTS.some(t => t.service === canonicalUuid(uuid)); }
@@ -118,20 +132,78 @@ export function bleAvailability(env = currentBleEnv()) {
 
 export const bleSupported = () => bleAvailability().supported;
 
-/** Chooser options. acceptAllDevices so a name prefix cannot hide an S50 that advertises as "Mileseey", "S50", or blank. */
-export function deviceRequestOptions(extraServices = []) {
+/** Bluefy's user agent contains "Bluefy". Published clients (Joy-Con demo, SmartParks) report that manufacturerData filters match nothing there. */
+export function isBluefy(env = currentBleEnv()) {
+  return /Bluefy/i.test(env?.userAgent || '');
+}
+
+/**
+ * Chooser options.
+ * mode 'all': every nearby device.
+ * mode 's50': OR of separate filters. One filter object is an AND, so services, namePrefix, and manufacturerData are separate objects.
+ * includeManufacturerData is for Chrome/Edge. Leave it off on Bluefy.
+ */
+export function deviceRequestOptions({ mode = 'all', includeManufacturerData = false, extraServices = [] } = {}) {
   const optionalServices = [...new Set([
     ...CANDIDATE_SERVICES,
     ...adapters.flatMap(a => a.optionalServices || []),
     ...extraServices,
   ].map(canonicalUuid))];
-  return { acceptAllDevices: true, optionalServices };
+  if (mode !== 's50') return { acceptAllDevices: true, optionalServices };
+  const filters = [
+    ...S50_TRANSPORTS.map(t => ({ services: [t.service] })),
+    ...S50_NAME_PREFIXES.map(namePrefix => ({ namePrefix })),
+  ];
+  if (includeManufacturerData) filters.push({ manufacturerData: [{ companyIdentifier: TUYA_COMPANY_ID }] });
+  return { filters, optionalServices };
+}
+
+/** Raw name, message, and code from a DOMException, an Error, or Bluefy's bare numeric rejection. */
+export function bleErrorFacts(err) {
+  if (typeof err === 'number' && Number.isFinite(err)) return { name: '', message: String(err), code: err };
+  if (typeof err === 'string') {
+    const message = err.trim();
+    return { name: '', message, code: /^-?\d+$/.test(message) ? Number(message) : null };
+  }
+  const name = err?.name != null ? String(err.name) : '';
+  const message = err?.message != null ? String(err.message) : '';
+  let code = null;
+  if (typeof err?.code === 'number' && Number.isFinite(err.code)) code = err.code;
+  else if (typeof err?.code === 'string' && /^-?\d+$/.test(err.code.trim())) code = Number(err.code.trim());
+  else if (/^-?\d+$/.test(message.trim())) code = Number(message.trim());
+  return { name, message, code };
+}
+
+export function bleErrorRecord(err, step, device) {
+  const facts = bleErrorFacts(err);
+  const friendly = explainBleError(err).message;
+  const deviceName = device?.name || '';
+  const deviceId = device?.id || '';
+  const lines = [
+    friendly,
+    `step: ${step}`,
+    `name: ${facts.name || '(none)'}`,
+    `message: ${facts.message || '(none)'}`,
+    `code: ${facts.code == null ? '(none)' : facts.code}`,
+  ];
+  if (device) lines.push(`device: ${deviceName || '(no name)'} (${deviceId || 'no id'})`);
+  return {
+    t: 'error', step, name: facts.name, message: facts.message, code: facts.code,
+    deviceName: deviceName || undefined, deviceId: deviceId || undefined,
+    friendly, msg: lines.join('\n'),
+  };
 }
 
 export function explainBleError(err) {
-  const name = err?.name || '';
-  const raw = String(err?.message || err || '').trim();
+  const facts = bleErrorFacts(err);
+  const name = facts.name;
+  const raw = facts.message;
   const low = raw.toLowerCase();
+  // Bluefy rejects requestDevice() with the number 2 when the chooser is cancelled or Bluetooth is off
+  // (observed by the Joy-Con Web Bluetooth demo: `if (isBluefy && error === 2)`).
+  if ((facts.code === 2 || raw.trim() === '2') && (name === '' || name === 'Error')) {
+    return { code: 'cancelled', tone: 'info', message: 'Bluefy returned code 2. That is what it returns when the device list is closed with nothing selected, and also when Bluetooth is turned off. Turn Bluetooth on, then use Find my S50. If the rows have no name, compare the list with the meter off and with it on.' };
+  }
   const detail = (friendly) => {
     if (!raw || (friendly && friendly.includes(raw))) return friendly || raw;
     return friendly ? `${friendly} (${raw})` : raw;
@@ -149,7 +221,7 @@ export function explainBleError(err) {
     return { code: 'cancelled', tone: 'warn', message: detail('Bluetooth permission was blocked. Allow Bluetooth for this site in the browser settings, then try again.') };
   }
   if (name === 'SecurityError' && /gesture|user activation|user gesture/.test(low)) {
-    return { code: 'gesture', tone: 'warn', message: 'The browser blocked the device list because the request did not start from a tap. Press Scan & connect again.' };
+    return { code: 'gesture', tone: 'warn', message: 'The browser blocked the device list because the request did not start from a tap. Press Find my S50 or Show all devices again.' };
   }
   if (name === 'SecurityError') {
     return { code: 'insecure', tone: 'warn', message: detail('Bluetooth was blocked because this page is not a secure context. Open it on localhost or over https.') };
@@ -169,21 +241,71 @@ export function explainBleError(err) {
 
 const TUYA_NOTICE = 'This meter is speaking Smart Life / Tuya Bluetooth. Measurement frames are encrypted with a pairing key. MeasureLedger will not send a pairing command: on some Mileseey models the first pairing is permanent and Smart Life will no longer accept the laser. Enter readings by hand, or paste them from Smart Life.';
 
-async function discoverServices(gatt, log) {
-  const services = [...await gatt.getPrimaryServices()];
-  if (services.length) return services;
-  for (const uuid of S50_TRANSPORTS.map(t => t.service)) {
-    try { services.push(await gatt.getPrimaryService(uuid)); }
-    catch (e) {
-      if (e?.name === 'SecurityError') log({ t: 'error', msg: explainBleError(e).message });
-    }
-  }
-  return services;
+function abortScan(log, err, step, device) {
+  const rec = bleErrorRecord(err, step, device);
+  log(rec);
+  const wrapped = new Error(rec.msg);
+  wrapped.bleLogged = true;
+  wrapped.step = step;
+  wrapped.name = rec.name || 'Error';
+  wrapped.code = rec.code;
+  throw wrapped;
 }
 
-/** Connect and log GATT traffic. Call this directly from a click or tap — do not await anything first.
- *  env is injectable for tests; the page should omit it. */
-export async function scan(log = () => {}, env = currentBleEnv()) {
+function isChooserDismissed(err) {
+  const facts = bleErrorFacts(err);
+  if ((facts.code === 2 || facts.message.trim() === '2') && (facts.name === '' || facts.name === 'Error')) return true;
+  if (facts.name === 'NotFoundError' && /cancel|chooser/.test(facts.message.toLowerCase())) return true;
+  if (facts.name === 'AbortError' || facts.name === 'NotAllowedError') return true;
+  return false;
+}
+
+/** A thrown filter error, not a person closing the list. Bluefy's code 2 must not land here. */
+function isBadFilter(err) {
+  const facts = bleErrorFacts(err);
+  if (isChooserDismissed(err)) return false;
+  if (facts.name !== 'TypeError' && facts.name !== 'NotSupportedError') return false;
+  return /manufacturer|filter|company/i.test(facts.message);
+}
+
+async function discoverServices(gatt, log, device) {
+  const found = new Map();
+  const remember = s => { if (s?.uuid) found.set(canonicalUuid(s.uuid), s); };
+  try {
+    const list = [...await gatt.getPrimaryServices()];
+    log({ t: 'services', step: 'getPrimaryServices', count: list.length, uuids: list.map(s => s.uuid), deviceName: device.name || undefined, deviceId: device.id || undefined });
+    list.forEach(remember);
+  } catch (e) {
+    log(bleErrorRecord(e, 'getPrimaryServices', device));
+  }
+  // Always probe each requested UUID. Bluefy's getPrimaryServices() with no argument can come back empty
+  // even when getPrimaryService(uuid) succeeds. A miss is logged and does not stop the others.
+  for (const uuid of deviceRequestOptions().optionalServices) {
+    if (found.has(uuid)) continue;
+    try {
+      const s = await gatt.getPrimaryService(uuid);
+      remember(s);
+      log({ t: 'service-hit', step: 'getPrimaryService', uuid, deviceName: device.name || undefined, deviceId: device.id || undefined });
+    } catch (e) {
+      const facts = bleErrorFacts(e);
+      if (facts.name === 'NotFoundError') {
+        log({ t: 'service-miss', step: 'getPrimaryService', uuid, name: facts.name, message: facts.message, code: facts.code, deviceName: device.name || undefined, deviceId: device.id || undefined });
+      } else {
+        const rec = bleErrorRecord(e, 'getPrimaryService', device);
+        rec.uuid = uuid;
+        log(rec);
+      }
+    }
+  }
+  if (!found.size) {
+    log({ t: 'notice', step: 'discover', msg: 'No GATT services were returned. getPrimaryServices() and a separate getPrimaryService() for every requested UUID were both tried. The link may have dropped, or this browser hid the services.' });
+  }
+  return [...found.values()];
+}
+
+/** Connect and log GATT traffic. Call this directly from a tap — do not await anything first.
+ *  mode 's50' narrows the chooser. mode 'all' shows every device. env is injectable for tests. */
+export async function scan(log = () => {}, env = currentBleEnv(), mode = 'all') {
   const avail = bleAvailability(env);
   if (!avail.supported) {
     const err = new Error(avail.summary || avail.title);
@@ -191,33 +313,67 @@ export async function scan(log = () => {}, env = currentBleEnv()) {
     err.code = avail.reason;
     throw err;
   }
-  const options = deviceRequestOptions();
-  log({ t: 'request', acceptAllDevices: true, optionalServices: options.optionalServices });
-  const dev = await env.bluetoothApi.requestDevice(options);
-  log({ t: 'device', name: dev.name || '', id: dev.id });
-  dev.addEventListener?.('gattserverdisconnected', () => log({
-    t: 'disconnected',
-    msg: 'The meter disconnected. It keeps only one Bluetooth connection. Close Smart Life if it is open, then connect again.',
-  }));
-  const gatt = await dev.gatt.connect();
-  const services = await discoverServices(gatt, log);
-  if (!services.length) {
-    log({ t: 'notice', msg: 'The connection opened, but no GATT services were returned. Web Bluetooth only exposes services named before connecting. Both public Tuya service UUIDs were requested. If this stays empty, the link dropped during discovery — move closer and try again.' });
+  const bluefy = isBluefy(env);
+  let includeManufacturerData = mode === 's50' && !bluefy;
+  let options = deviceRequestOptions({ mode, includeManufacturerData });
+  log({
+    t: 'request', step: 'requestDevice', mode, bluefy, manufacturerData: includeManufacturerData,
+    acceptAllDevices: !!options.acceptAllDevices, filters: options.filters || null, optionalServices: options.optionalServices,
+  });
+  if (mode === 's50' && bluefy) {
+    log({ t: 'notice', msg: 'Bluefy does not apply manufacturerData filters (a filter that uses one matches nothing). Find my S50 is using the Tuya service UUIDs and the name prefixes only.' });
   }
+  let dev;
+  try {
+    dev = await env.bluetoothApi.requestDevice(options);
+  } catch (e) {
+    if (includeManufacturerData && isBadFilter(e)) {
+      log(bleErrorRecord(e, 'requestDevice', null));
+      log({ t: 'notice', msg: 'The browser rejected the manufacturerData filter. Retrying Find my S50 with the service UUIDs and name prefixes only.' });
+      includeManufacturerData = false;
+      options = deviceRequestOptions({ mode: 's50', includeManufacturerData: false });
+      log({ t: 'request', step: 'requestDevice', mode, bluefy, manufacturerData: false, filters: options.filters, optionalServices: options.optionalServices, retry: true });
+      try { dev = await env.bluetoothApi.requestDevice(options); }
+      catch (e2) { abortScan(log, e2, 'requestDevice', null); }
+    } else abortScan(log, e, 'requestDevice', null);
+  }
+  const deviceInfo = { name: dev?.name || '', id: dev?.id || '' };
+  log({ t: 'device', step: 'requestDevice', name: deviceInfo.name, id: deviceInfo.id, msg: `Device selected: ${deviceInfo.name || '(no name)'} (${deviceInfo.id || 'no id'})` });
+  dev.addEventListener?.('gattserverdisconnected', () => log({
+    t: 'disconnected', step: 'gattserverdisconnected', name: deviceInfo.name, id: deviceInfo.id,
+    msg: `The meter disconnected${deviceInfo.name ? ` (${deviceInfo.name})` : ''}. It keeps only one Bluetooth connection. Close Smart Life if it is open, then connect again.`,
+  }));
+  let gatt;
+  try { gatt = await dev.gatt.connect(); }
+  catch (e) { abortScan(log, e, 'gatt.connect', deviceInfo); }
+  log({ t: 'connected', step: 'gatt.connect', name: deviceInfo.name, id: deviceInfo.id, msg: `GATT connected: ${deviceInfo.name || '(no name)'} (${deviceInfo.id || 'no id'})` });
+  const services = await discoverServices(gatt, log, deviceInfo);
   let sawTuya = false;
   for (const s of services) {
     const note = serviceNote(s.uuid);
-    log({ t: 'service', uuid: s.uuid, note });
     if (isTuyaService(s.uuid)) sawTuya = true;
     let chars = [];
-    try { chars = await s.getCharacteristics(); }
-    catch (e) { log({ t: 'error', msg: `Could not list characteristics on ${s.uuid}: ${e.message}` }); continue; }
+    try { chars = [...await s.getCharacteristics()]; }
+    catch (e) {
+      const rec = bleErrorRecord(e, 'getCharacteristics', deviceInfo);
+      rec.uuid = s.uuid;
+      log(rec);
+      log({ t: 'service', step: 'getCharacteristics', uuid: s.uuid, note, characteristics: [], name: deviceInfo.name, id: deviceInfo.id });
+      continue;
+    }
+    const described = chars.map(c => ({ uuid: c.uuid, props: characteristicProps(c.properties) }));
+    log({ t: 'service', step: 'getCharacteristics', uuid: s.uuid, note, characteristics: described, name: deviceInfo.name, id: deviceInfo.id });
     for (const c of chars) {
       const props = characteristicProps(c.properties);
-      log({ t: 'char', service: s.uuid, uuid: c.uuid, props: props.join(',') });
+      log({ t: 'char', step: 'getCharacteristics', service: s.uuid, uuid: c.uuid, props: props.join(','), name: deviceInfo.name, id: deviceInfo.id });
+      // Read and subscribe only. Never writeValue: a pairing write can lock the meter to this browser.
       if (c.properties?.read) {
-        try { const v = await c.readValue(); log({ t: 'read', uuid: c.uuid, hex: toHex(v) }); }
-        catch (e) { log({ t: 'error', msg: `Could not read ${c.uuid}: ${e.message}` }); }
+        try { const v = await c.readValue(); log({ t: 'read', step: 'readValue', uuid: c.uuid, hex: toHex(v), name: deviceInfo.name, id: deviceInfo.id }); }
+        catch (e) {
+          const rec = bleErrorRecord(e, 'readValue', deviceInfo);
+          rec.uuid = c.uuid;
+          log(rec);
+        }
       }
       if (c.properties?.notify || c.properties?.indicate) {
         try {
@@ -225,10 +381,14 @@ export async function scan(log = () => {}, env = currentBleEnv()) {
           c.addEventListener('characteristicvaluechanged', e => {
             const dv = e.target.value;
             const hit = adapters.map(a => a.match?.(dev) && a.decode(s.uuid, c.uuid, dv)).find(Boolean);
-            log({ t: 'notify', service: s.uuid, uuid: c.uuid, hex: toHex(dv), guesses: guessDecodes(dv), decoded: hit || null });
+            log({ t: 'notify', step: 'characteristicvaluechanged', service: s.uuid, uuid: c.uuid, hex: toHex(dv), guesses: guessDecodes(dv), decoded: hit || null, name: deviceInfo.name, id: deviceInfo.id });
           });
-          log({ t: 'subscribed', uuid: c.uuid });
-        } catch (e) { log({ t: 'error', msg: `Could not subscribe to ${c.uuid}: ${e.message}` }); }
+          log({ t: 'subscribed', step: 'startNotifications', uuid: c.uuid, name: deviceInfo.name, id: deviceInfo.id });
+        } catch (e) {
+          const rec = bleErrorRecord(e, 'startNotifications', deviceInfo);
+          rec.uuid = c.uuid;
+          log(rec);
+        }
       }
     }
   }
