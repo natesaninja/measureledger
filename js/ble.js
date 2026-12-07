@@ -465,9 +465,13 @@ export function parseDistanceText(text) {
 export const S50_DIST_SCALE_M = 1e-4;
 /** Square metres per raw area count on a long APP:DIST frame (0.001 m²). */
 export const S50_AREA_SCALE_M2 = 0.001;
-/** 0x7fffffff in an area-frame field means "not filled in yet". */
+/** Cubic metres per raw volume count (0.001 m³). */
+export const S50_VOL_SCALE_M3 = 0.001;
+/** 0x7fffffff in a long-frame field means "not filled in yet". */
 export const S50_EMPTY = 0x7fffffff;
 export const S50_MODE_AREA = 0x05;
+export const S50_MODE_VOLUME = 0x06;
+export const S50_MODE_PYTHAGORAS = 0x0a;
 export const S50_FLAG_INTERMEDIATE = 0x0001;
 export const S50_FLAG_FINAL = 0x0080;
 const APP_DIST = [0x41, 0x50, 0x50, 0x3a, 0x44, 0x49, 0x53, 0x54];
@@ -499,6 +503,40 @@ function optionalCount(bytes, i) {
   const n = u32le(bytes, i);
   return n === S50_EMPTY ? null : n;
 }
+function asMeters(counts) { return counts == null ? null : counts * S50_DIST_SCALE_M; }
+
+/** Area, volume, and Pythagoras share the long frame, but [18]/[22]/[26]/[30] mean different things. */
+function longFields(bytes, mode, final, flags) {
+  const c18 = optionalCount(bytes, 18);
+  const c22 = optionalCount(bytes, 22);
+  const c26 = optionalCount(bytes, 26);
+  const c30 = optionalCount(bytes, 30);
+  if (mode === S50_MODE_VOLUME) {
+    return {
+      volumeCounts: c18, volume: c18 == null ? null : c18 * S50_VOL_SCALE_M3,
+      side3Counts: c22, side3: asMeters(c22),
+      side2Counts: c26, side2: asMeters(c26),
+      side1Counts: c30, side1: asMeters(c30),
+      step: final ? 3 : flags, steps: 3,
+    };
+  }
+  if (mode === S50_MODE_PYTHAGORAS) {
+    const inputs = [c22, c26].filter(c => c != null).map(c => ({ counts: c, meters: c * S50_DIST_SCALE_M }));
+    inputs.sort((a, b) => b.meters - a.meters);
+    return {
+      resultCounts: c18, result: asMeters(c18),
+      hyp: inputs[0]?.meters ?? null, hypCounts: inputs[0]?.counts ?? null,
+      leg: inputs[1]?.meters ?? null, legCounts: inputs[1]?.counts ?? null,
+      step: final ? 2 : flags, steps: 2,
+    };
+  }
+  return {
+    areaCounts: c18, area: c18 == null ? null : c18 * S50_AREA_SCALE_M2,
+    perimeterCounts: c22, perimeter: asMeters(c22),
+    side2Counts: c26, side2: asMeters(c26),
+    side1Counts: c30, side1: asMeters(c30),
+  };
+}
 
 /**
  * Decode one complete APP:DIST frame (20 bytes for a distance, 36 for area) or another FFF1 payload.
@@ -524,24 +562,26 @@ export function decodeS50Payload(dv) {
         tag, how: 'app-dist', checksum: 'CRC-16/XMODEM', checksumOk, rejected: !checksumOk,
         counts, flags, mode, distance, frameLength: total,
         final: (flags & S50_FLAG_FINAL) !== 0,
-        intermediate: (flags & S50_FLAG_INTERMEDIATE) !== 0,
+        intermediate: (flags & S50_FLAG_FINAL) === 0,
       };
-      if (len >= 24) {
-        const areaCounts = optionalCount(bytes, 18);
-        const perimeterCounts = optionalCount(bytes, 22);
-        const side2Counts = optionalCount(bytes, 26);
-        const side1Counts = optionalCount(bytes, 30);
-        const side1 = side1Counts == null ? null : side1Counts * S50_DIST_SCALE_M;
-        const side2 = side2Counts == null ? null : side2Counts * S50_DIST_SCALE_M;
-        const area = areaCounts == null ? null : areaCounts * S50_AREA_SCALE_M2;
-        const perimeter = perimeterCounts == null ? null : perimeterCounts * S50_DIST_SCALE_M;
-        Object.assign(base, { area, areaCounts, perimeter, perimeterCounts, side1, side2, side1Counts, side2Counts });
-      }
+      if (len >= 24) Object.assign(base, longFields(bytes, mode, base.final, flags));
       if (!checksumOk) {
         return { ...base, value: distance, unit: 'm', kind: 'length', text: `${distance.toFixed(4)} m` };
       }
       if (mode === S50_MODE_AREA && base.final && base.area != null) {
         return { ...base, value: base.area, unit: 'm2', kind: 'area', modeName: 'area', text: `${base.area.toFixed(3)} m²` };
+      }
+      if (mode === S50_MODE_VOLUME && base.final && base.volume != null) {
+        return { ...base, value: base.volume, unit: 'm3', kind: 'volume', modeName: 'volume', progress: false, text: `${base.volume.toFixed(3)} m³` };
+      }
+      if (mode === S50_MODE_VOLUME && !base.final) {
+        return { ...base, value: distance, unit: 'm', kind: 'length', modeName: 'volume', progress: true, text: `Volume ${flags}/3` };
+      }
+      if (mode === S50_MODE_PYTHAGORAS && base.final && base.result != null) {
+        return { ...base, value: base.result, unit: 'm', kind: 'length', modeName: 'pythagoras', progress: false, text: `${base.result.toFixed(4)} m` };
+      }
+      if (mode === S50_MODE_PYTHAGORAS && !base.final) {
+        return { ...base, value: distance, unit: 'm', kind: 'length', modeName: 'pythagoras', progress: true, text: `Pythagoras ${flags}/2` };
       }
       if (mode !== 0 && mode !== S50_MODE_AREA) {
         return { ...base, value: distance, unit: 'm', kind: 'length', modeName: `mode ${mode}`, unknownMode: true, text: `mode ${mode} · ${distance.toFixed(4)} m` };

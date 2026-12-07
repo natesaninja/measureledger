@@ -440,6 +440,7 @@ let capture = loadCapture();
 let capturePending = null;
 let captureFlash = false;
 let liveFlash = false;
+let liveProgress = null;
 let liveAgoTimer = 0;
 const bleLog = [];
 let lastLabReading = null;
@@ -467,7 +468,7 @@ function viewLive() {
   const latest = liveHist.readings[0];
   const link = meter.state();
   const status = statusLabel(link);
-  const shown = latest ? formatLiveReading(latest, unit(), db.settings.denom) : { hero: '—', detail: '', line: '—' };
+  const shown = liveProgress ? formatLiveReading(liveProgress, unit(), db.settings.denom) : latest ? formatLiveReading(latest, unit(), db.settings.denom) : { hero: '—', detail: '', line: '—' };
   const hero = shown.hero;
   const rows = liveHist.readings.map(r => { const line = formatLiveReading(r, unit(), db.settings.denom).line; return `<li class="item live-row"><div class="main"><div class="t">${esc(line)}</div><div class="when">${esc(new Date(r.at).toLocaleString())}${r.deviceName ? ` · ${esc(r.deviceName)}` : ''}</div></div><button class="chip fix" data-save="${esc(r.id)}">Save</button></li>`; }).join('');
   const connectLabel = link.phase === 'connecting' ? 'Connecting…' : link.phase === 'connected' ? 'Disconnect' : (link.name ? 'Reconnect' : 'Connect');
@@ -477,7 +478,7 @@ function viewLive() {
    ${link.error ? `<p class="s bad">${esc(link.error)}</p>` : ''}
    <div class="live-hero${liveFlash ? ' flash' : ''}" id="liveHero">${esc(hero)}</div>
    ${shown.detail ? `<p class="live-ago">${esc(shown.detail)}</p>` : ''}
-   <p class="live-ago" id="liveAgo">${latest ? esc(agoText(latest.at)) : 'Press measure on the meter'}</p>
+   <p class="live-ago" id="liveAgo">${liveProgress && !latest ? '' : latest ? esc(agoText(latest.at)) : 'Press measure on the meter'}</p>
    <div class="live-dock"><button class="primary" id="bLiveGo" ${link.phase === 'connecting' ? 'disabled' : ''}>${esc(connectLabel)}</button>${link.phase === 'disconnected' && link.error ? '<button id="bLiveAll">Show all devices</button>' : ''}</div>
    <button id="bRoom" style="width:100%;min-height:56px;margin-bottom:.6rem">${esc(roomBtn)}</button>
    <h2>Recent</h2>
@@ -516,11 +517,18 @@ async function saveLiveRow(id) {
     log(db, 'create', 'project', p.id, `Created project "${p.name}"`, p.id);
   }
   const label = res.data.get('label').trim() || 'S50';
-  const area = r.kind === 'area';
-  const notes = [r.side1 != null ? `side 1 ${r.side1} m` : '', r.side2 != null ? `side 2 ${r.side2} m` : '', r.perimeter != null ? `perimeter ${r.perimeter} m` : ''].filter(Boolean).join('; ');
-  const n = newMeasurement({ projectId: pid, label, value: r.value, kind: r.kind || 'length', unit: area ? 'm2' : 'm', original: formatLiveReading(r, unit(), db.settings.denom).line, source: 'ble', mode: area ? 'area' : 'distance', notes, measuredAt: r.at, device: { model: 'S50', name: r.deviceName, id: r.deviceId, raw: r.hex } });
+  const kind = r.kind || 'length';
+  const measUnit = kind === 'area' ? 'm2' : kind === 'volume' ? 'm3' : 'm';
+  const mode = kind === 'area' ? 'area' : kind === 'volume' ? 'volume' : r.modeName === 'pythagoras' ? 'pythagorean' : 'distance';
+  const notes = [
+    r.side1 != null ? `side 1 ${r.side1} m` : '', r.side2 != null ? `side 2 ${r.side2} m` : '', r.side3 != null ? `side 3 ${r.side3} m` : '',
+    r.perimeter != null ? `perimeter ${r.perimeter} m` : '',
+    r.hyp != null ? `hyp ${r.hyp} m` : '', r.leg != null ? `leg ${r.leg} m` : '',
+  ].filter(Boolean).join('; ');
+  const line = formatLiveReading(r, unit(), db.settings.denom).line;
+  const n = newMeasurement({ projectId: pid, label, value: r.value, kind, unit: measUnit, original: line, source: 'ble', mode, notes, measuredAt: r.at, device: { model: 'S50', name: r.deviceName, id: r.deviceId, raw: r.hex } });
   db.measurements.push(n);
-  log(db, 'create', 'measurement', n.id, `S50 "${label}" ${fl(r.value)}`, pid);
+  log(db, 'create', 'measurement', n.id, `S50 "${label}" ${line}`, pid);
   touch(pid); persist(); toast('Saved to project');
 }
 
@@ -823,9 +831,15 @@ function handleMeterEvent(e) {
   }
   if (e.t === 'notify' && e.decoded && !e.decoded.unknown && e.decoded.checksumOk !== false && !e.decoded.rejected && e.decoded.value != null) {
     lastLabReading = e;
-    const row = readingFromDecoded(e.decoded, { hex: e.hex || '', deviceName: e.name || meter.state().name, deviceId: e.id || meter.state().id });
-    const routed = routeMeterReading(row, { captureActive: !!capture, history: liveHist, push: pushReading, onCapture: feedCapture });
-    if (routed.dest === 'history') { liveHist = routed.history; saveLive(liveHist); liveFlash = true; }
+    if (e.decoded.progress) { liveProgress = e.decoded; liveFlash = true; }
+    else {
+      const row = readingFromDecoded(e.decoded, { hex: e.hex || '', deviceName: e.name || meter.state().name, deviceId: e.id || meter.state().id });
+      if (row) {
+        liveProgress = null;
+        const routed = routeMeterReading(row, { captureActive: !!capture && row.kind !== 'volume', history: liveHist, push: pushReading, onCapture: feedCapture });
+        if (routed.dest === 'history') { liveHist = routed.history; saveLive(liveHist); liveFlash = true; }
+      }
+    }
   }
   paintOpenScreen();
 }
