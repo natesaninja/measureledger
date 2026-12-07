@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>MeasureLedger</title>
-<meta name="theme-color" content="#111418">
+<meta name="theme-color" content="#0b0d10">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -12,13 +12,17 @@
 </head>
 <body>
 <header class="bar no-print">
-  <a href="#/" class="brand">MeasureLedger</a>
+  <div class="bar-top">
+    <div class="brand-block">
+      <a href="#/" class="brand">MeasureLedger</a>
+      <p id="appVer" class="ver"></p>
+    </div>
+    <button id="unitBtn" class="chip" title="Display units">ft-in</button>
+  </div>
   <nav>
     <a href="#/live">Live</a><a href="#/">Projects</a><a href="#/search">Search</a><a href="#/compare">Compare</a><a href="#/calc">Calc</a><a href="#/settings">More</a>
   </nav>
-  <button id="unitBtn" class="chip" title="Display units">ft-in</button>
 </header>
-<p id="appVer" class="ver no-print"></p>
 <main id="app"></main>
 <dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
 <div id="toast" role="status" aria-live="polite"></div>

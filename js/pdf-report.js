@@ -384,6 +384,7 @@ export function renderReportPdf(model) {
   const opt = optOf(model.unit, model.ftDigits, 16);
   for (const section of model.sections) {
     if (section.kind === 'cover') {
+      doc.fill(0, doc.h - 6, doc.w, 6);
       const logo = logoBytes(section.branding?.logo);
       if (logo) {
         const h = doc.image(logo, { x: doc.margin, y: doc.y - 64, w: 160, h: 64 });

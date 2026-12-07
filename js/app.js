@@ -12,6 +12,7 @@ import { applyAreaFrame, applyReading, backStep, gotoStep, loadCapture, measurem
 import { checkPlausible, checkReshoot, crossCheck, readingWarnings, roomWarnings } from './sanity.js';
 import { dropOutlier, isRepeatableDistance, liveSpotWarning, pushDistance, pushRunning, settleShots, shotsSetting, shotValues, spreadWarning } from './repeat.js';
 import { APP_VERSION, appVersionLabel, updateHint } from './version.js';
+import { icon } from './icons.js';
 import { toCSV, parseImport } from './csv.js';
 import { estimateRoom, DOOR_W_M, DOOR_H_M, WINDOW_W_M, WINDOW_H_M, DEFAULT_COATS, DEFAULT_COVERAGE_SQFT, DEFAULT_WASTE, TILE_WASTE } from './estimate.js';
 import { askGrok, clearGrokKey, grokBrief, loadGrokKey, saveGrokKey } from './grok.js';
@@ -50,6 +51,19 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.ad
 function applySettings() {
   document.documentElement.dataset.theme = db.settings.theme;
   $('#unitBtn').textContent = UNITS.find(u => u[0] === unit())?.[1] || unit();
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  if (meta && bg) meta.setAttribute('content', bg);
+}
+function markNav() {
+  const h = location.hash || '#/';
+  const key = h.startsWith('#/live') ? '#/live'
+    : h.startsWith('#/search') ? '#/search'
+    : h.startsWith('#/compare') ? '#/compare'
+    : h.startsWith('#/calc') ? '#/calc'
+    : (h.startsWith('#/settings') || h.startsWith('#/ble') || h.startsWith('#/audit')) ? '#/settings'
+    : '#/';
+  document.querySelectorAll('.bar nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === key));
 }
 function download(name, text, type = 'text/plain') { downloadBlob(name, new Blob([text], { type })); }
 function downloadBlob(name, blob) {
@@ -79,6 +93,7 @@ const routes = [
 ];
 function render() {
   applySettings();
+  markNav();
   const h = location.hash || '#/';
   for (const [re, fn] of routes) { const m = h.match(re); if (m) { fn(...m.slice(1)); window.scrollTo?.(0, 0); return; } }
   app.innerHTML = `<p class="empty">Not found. <a href="#/">Projects</a></p>`;
@@ -88,10 +103,10 @@ window.addEventListener('hashchange', render);
 // ---------- Projects ----------
 function projectItem(p) {
   const ms = measOf(p.id); const last = ms.reduce((a, m) => (m.updatedAt > a ? m.updatedAt : a), p.updatedAt);
-  return `<li class="item"><button class="star ${p.favorite ? 'on' : ''}" data-fav="${p.id}" aria-label="Favorite">★</button>
+  return `<li class="item"><button class="star ${p.favorite ? 'on' : ''}" data-fav="${p.id}" aria-label="Favorite">${icon.star}</button>
   <a class="main" href="#/p/${p.id}"><div class="t">${esc(p.name)}${p.archived ? ' <span class="tag">archived</span>' : ''}</div>
   <div class="s">${ms.length} measurement${ms.length === 1 ? '' : 's'} · ${last.slice(0, 10)}</div></a>
-  <button class="chip fix" data-quick="${p.id}" aria-label="Quick add">＋</button></li>`;
+  <button class="chip fix" data-quick="${p.id}" aria-label="Quick add">${icon.plus}</button></li>`;
 }
 function viewProjects() {
   const showArch = sessionStorage.getItem('ml.arch') === '1';
@@ -100,7 +115,7 @@ function viewProjects() {
   const due = backupDue(db);
   const ble = bleAvailability();
   const bleHide = sessionStorage.getItem('ml.blehide') === '1';
-  app.innerHTML = `${due ? `<div class="card warnbar no-print">⚠ ${db.settings.lastBackupAt ? `Last backup ${Math.floor((Date.now() - Date.parse(db.settings.lastBackupAt)) / 864e5)} days ago` : 'No backup yet'} — data lives only on this device. <a href="#/settings">Back up now</a></div>` : ''}
+  app.innerHTML = `${due ? `<div class="card warnbar no-print">${db.settings.lastBackupAt ? `Last backup ${Math.floor((Date.now() - Date.parse(db.settings.lastBackupAt)) / 864e5)} days ago` : 'No backup yet'} — data lives only on this device. <a href="#/settings">Back up now</a></div>` : ''}
   ${!ble.supported && !bleHide ? `<div class="card notice no-print" role="status"><b>${esc(ble.title)}</b><p>${esc(ble.summary)}</p><p><a href="#/ble">What to do</a> <button class="chip" id="bleHide">Dismiss</button></p></div>` : ''}
   <div class="row"><h1>Projects</h1><button class="primary fix" id="newP">New project</button></div>
   ${act.length ? `<ul class="list">${act.map(projectItem).join('')}</ul>` : `<p class="empty">No projects yet. Create one, or start from a template (Room, Deck, Vehicle clearance…).</p>`}
@@ -141,7 +156,7 @@ function bindFilter(f, rerender) {
 }
 function measItem(m, showProject) {
   const p = showProject ? proj(m.projectId) : null;
-  return `<li class="item"><button class="star ${m.favorite ? 'on' : ''}" data-mfav="${m.id}" aria-label="Favorite">★</button>
+  return `<li class="item"><button class="star ${m.favorite ? 'on' : ''}" data-mfav="${m.id}" aria-label="Favorite">${icon.star}</button>
   <div class="main" data-edit="${m.id}" role="button" tabindex="0"><div class="t">${esc(m.label || '(unlabeled)')}</div>
   <div class="s">${p ? `<a href="#/p/${p.id}">${esc(p.name)}</a> · ` : ''}${m.mode}${m.reference ? ` · ref ${esc(m.reference)}` : ''}${m.group ? ` · ${esc(m.group)}` : ''} · ${m.measuredAt.slice(0, 10)}
   ${(m.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('')}${m.notes ? `<br>${esc(m.notes)}` : ''}${m.shots?.length > 1 ? `<br>${m.shots.length} shots · spread ${esc(fl(m.spread))}` : ''}</div></div>
@@ -157,12 +172,12 @@ function viewProject(id) {
   const all = measOf(id); const tags = [...new Set(all.flatMap(m => m.tags || []))].sort();
   const tab = sessionStorage.getItem('ml.tab.' + id) || 'm';
   const nRooms = db.rooms.filter(r => r.projectId === id).length;
-  app.innerHTML = `<div class="row"><h1>${esc(p.name)}</h1><button class="star fix ${p.favorite ? 'on' : ''}" id="pfav">★</button></div>
+  app.innerHTML = `<div class="row"><h1>${esc(p.name)}</h1><button class="star fix ${p.favorite ? 'on' : ''}" id="pfav" aria-label="Favorite">${icon.star}</button></div>
   ${p.description ? `<p class="s">${esc(p.description)}</p>` : ''}
-  <div class="row no-print"><button class="primary" id="add">＋ Add</button><button id="imp">Paste / CSV</button><button id="roomCap">Measure a room</button><button id="est">Materials</button><button id="pdf">PDF report</button><button id="more">Project ⋯</button></div>
+  <div class="row no-print"><button class="primary" id="add">${icon.plus} Add</button><button id="imp">Paste / CSV</button><button id="roomCap">Measure a room</button><button id="est">Materials</button><button id="pdf">PDF report</button><button id="more">More</button></div>
   ${db.rooms.some(r => r.projectId === id && r.capture) ? `<p class="s">Captured rooms: ${db.rooms.filter(r => r.projectId === id && r.capture).map(r => `<a href="#/capture?room=${r.id}">${esc(r.name)}</a>`).join(' · ')}</p>` : ''}
   <nav class="tabs no-print">${[['m', `Readings (${all.length})`], ['plan', `Plan (${nRooms})`], ['ph', 'Photos & voice'], ['form', 'Form'], ['calc', 'Calcs']].map(([k, l]) => `<button class="chip ${k === tab ? 'primary' : ''}" data-tab="${k}">${l}</button>`).join('')}</nav>
-  <div id="tabBody">${tab === 'm' ? `${filterBar(f, tags)}<div id="mlist"></div>` : ''}</div><button class="primary fab" id="fab" aria-label="Add measurement">＋</button>`;
+  <div id="tabBody">${tab === 'm' ? `${filterBar(f, tags)}<div id="mlist"></div>` : ''}</div><button class="primary fab" id="fab" aria-label="Add measurement">${icon.plus}</button>`;
   app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { if (b.dataset.tab === 'plan') { location.hash = `#/plan/${id}`; return; } sessionStorage.setItem('ml.tab.' + id, b.dataset.tab); render(); });
   $('#add').onclick = $('#fab').onclick = () => editMeasurement(null, id);
   $('#roomCap').onclick = () => { location.hash = `#/capture?project=${id}`; };
@@ -182,7 +197,7 @@ function viewProject(id) {
   }
   const list = () => {
     const ms = filterMeasurements(all, f).sort((a, b) => (b.favorite - a.favorite) || (a.value == null) - (b.value == null) || b.measuredAt.localeCompare(a.measuredAt));
-    $('#mlist').innerHTML = ms.length ? `<p class="s">${ms.length} of ${all.length}</p><ul class="list">${ms.map(m => measItem(m)).join('')}</ul>` : `<p class="empty">${all.length ? 'No matches.' : 'No measurements yet. Tap ＋ Add.'}</p>`;
+    $('#mlist').innerHTML = ms.length ? `<p class="s">${ms.length} of ${all.length}</p><ul class="list">${ms.map(m => measItem(m)).join('')}</ul>` : `<p class="empty">${all.length ? 'No matches.' : 'No measurements yet. Tap Add.'}</p>`;
     bindMeasList(() => viewProject(id));
   };
   list(); bindFilter(f, list);
@@ -581,7 +596,7 @@ function viewLive() {
     ${partial ? `<p class="s">${shotLine(partial)}</p>` : '<p class="s">Distance shots wait for the set, then the mean is saved. Area, volume, and Pythagoras stay one shot.</p>'}
     ${liveGroup.held ? `<p class="warn-inline">${esc(liveGroup.warning?.message || 'Shots differ')} <button type="button" id="bGrpKeep">Keep</button> <button type="button" id="bGrpReshoot">Reshoot</button>${liveGroup.warning?.code === 'shot-outlier' ? ' <button type="button" id="bGrpDrop">Drop</button>' : ''}</p>` : ''}</div>` : '';
   app.innerHTML = `${capture ? `<p class="card banner info">Room in progress: ${esc(capture.roomName)}. <a href="#/capture">Resume</a></p>` : ''}
-   <p class="live-status" id="liveStatus">${esc(status)}</p>
+   <p class="live-status"><span class="conn ${link.phase}" id="liveStatus">${esc(status)}</span></p>
    ${link.error ? `<p class="s bad">${esc(link.error)}</p>` : ''}
    <div class="live-hero${liveFlash ? ' flash' : ''}" id="liveHero">${esc(hero)}</div>
    ${shown.detail ? `<p class="live-ago">${esc(shown.detail)}</p>` : ''}
@@ -862,7 +877,7 @@ function captureRun() {
     ${math.wall != null ? `<tr><td>Wall area</td><td><b>${esc(areaBoth(math.wall))}</b></td></tr>` : ''}
     ${math.volume != null ? `<tr><td>Volume</td><td><b>${esc(volBoth(math.volume))}</b></td></tr>` : ''}
     </table>${square}</div>` : '';
-  app.innerHTML = `<p class="live-status">${esc(status)}</p>
+  app.innerHTML = `<p class="live-status"><span class="conn ${link.phase}">${esc(status)}</span></p>
    ${link.error ? `<p class="s bad">${esc(link.error)}</p>` : ''}
    ${dup}
    ${choiceHtml}
@@ -1009,7 +1024,7 @@ function viewBLE() {
   if (!avail.supported) { app.innerHTML = `<p class="s">${esc(appVersionLabel())}</p><h1>Bluetooth</h1>${bleHelp(avail)}`; return; }
   const link = meter.state();
   app.innerHTML = `<p class="s">${esc(appVersionLabel())}</p><h1>Bluetooth lab</h1>
-   <p class="live-status" id="bStatus">${esc(statusLabel(link))}</p>
+   <p class="live-status"><span class="conn ${link.phase}" id="bStatus">${esc(statusLabel(link))}</span></p>
    <div class="card"><p>The Mileseey S50 is a serial Bluetooth meter. It advertises as S50_…, notifies measurements on FFF1, and a read of FFF2 returns the firmware version. The other service, F000FFC0, is Texas Instruments firmware update and is never written. This page does not send a start command on its own. The same connection is what Live and Measure a room use.</p>
    <ol>${S50_FIND_TIPS.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
    <p class="s">Press the measure button on the meter. A decoded reading can be saved into a project. Unknown frames stay in the log. <a href="#/live">Live</a> shows the same connection. <a href="#/">Enter readings by hand</a> anytime.</p></div>
@@ -1076,7 +1091,7 @@ function viewBLE() {
 function refreshLab() {
   const pre = $('#bLog'); if (!pre) return;
   const link = meter.state();
-  const status = $('#bStatus'); if (status) status.textContent = statusLabel(link);
+  const status = $('#bStatus'); if (status) { status.textContent = statusLabel(link); status.className = `conn ${link.phase || 'disconnected'}`; }
   const stop = $('#bStop'); if (stop) stop.disabled = link.phase !== 'connected';
   const find = $('#bFind'); if (find) find.disabled = link.phase === 'connecting';
   const all = $('#bAll'); if (all) all.disabled = link.phase === 'connecting';

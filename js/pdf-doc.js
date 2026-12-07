@@ -113,6 +113,11 @@ export class PdfDoc {
     return this;
   }
 
+  fill(x, y, w, h, color = '0.24 0.81 0.53') {
+    this.cur.ops.push(`${color} rg ${num(x)} ${num(y)} ${num(w)} ${num(h)} re f`);
+    return this;
+  }
+
   /**
    * Place a JPEG. `box` is { x, y, w, h } in PDF points, y at the bottom.
    * Returns the fitted height.
