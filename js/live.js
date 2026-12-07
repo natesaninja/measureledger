@@ -1,4 +1,6 @@
 /** Recent S50 shots. Stored in localStorage so a disconnect or reload keeps them. */
+import { formatArea, formatLength } from './units.js';
+
 export const LIVE_KEY = 'measureledger.live';
 export const LIVE_MAX = 100;
 
@@ -17,9 +19,10 @@ export function saveLive(state, storage = globalThis.localStorage) {
   storage?.setItem?.(LIVE_KEY, JSON.stringify({ readings: (state?.readings || []).slice(0, LIVE_MAX) }));
 }
 
-/** A decoded APP:DIST (or other length) becomes a history row. Unknown frames do not. */
+/** A decoded APP:DIST becomes one history row. A bad CRC, an unknown tag, or an empty value does not. */
 export function readingFromDecoded(decoded, meta = {}) {
-  if (!decoded || decoded.unknown || decoded.value == null || !Number.isFinite(decoded.value)) return null;
+  if (!decoded || decoded.unknown || decoded.rejected || decoded.checksumOk === false) return null;
+  if (decoded.value == null || !Number.isFinite(decoded.value)) return null;
   return {
     id: meta.id || `live_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     at: meta.at || new Date().toISOString(),
@@ -29,8 +32,38 @@ export function readingFromDecoded(decoded, meta = {}) {
     hex: meta.hex || '',
     deviceName: meta.deviceName || '',
     deviceId: meta.deviceId || '',
-    checksumOk: decoded.checksumOk !== false,
+    checksumOk: true,
+    mode: decoded.mode ?? null,
+    modeName: decoded.modeName || '',
+    final: !!decoded.final,
+    side1: decoded.side1 ?? null,
+    side2: decoded.side2 ?? null,
+    side1Counts: decoded.side1Counts ?? null,
+    side2Counts: decoded.side2Counts ?? null,
+    perimeter: decoded.perimeter ?? null,
+    text: decoded.text || '',
   };
+}
+
+/** One line for Live and the lab. Area is a single result: the area, both sides, and the perimeter. */
+export function formatLiveReading(row, unit = 'ftin', denom = 16) {
+  if (!row || row.value == null) return { hero: '—', detail: '', line: '—' };
+  const len = v => formatLength(v, unit, { denom });
+  if (row.modeName && /^mode \d+$/.test(row.modeName)) {
+    const hero = len(row.value);
+    const line = `${row.modeName} · ${hero}`;
+    return { hero, detail: row.modeName, line };
+  }
+  if (row.kind === 'area') {
+    const area = formatArea(row.value, unit);
+    const bits = [];
+    if (row.side1 != null && row.side2 != null) bits.push(`${len(row.side1)} × ${len(row.side2)}`);
+    if (row.perimeter != null) bits.push(`perimeter ${len(row.perimeter)}`);
+    const detail = bits.join(', ');
+    return { hero: area, detail, line: detail ? `${area} (${detail})` : area };
+  }
+  const line = len(row.value);
+  return { hero: line, detail: '', line };
 }
 
 /** Newest first. Keeps at most LIVE_MAX rows. */
