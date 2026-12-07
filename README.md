@@ -68,6 +68,7 @@ The Bluetooth screen when the API is missing. Bluefy on iOS, or Chrome or Edge o
 - The rectangle reports floor area, perimeter, wall area, volume, and squareness against √(L²+W²). The diagonal warns when it is off by more than 1/2 inch. Results use the app's unit setting (ft-in by default).
 - Saving writes readings and a room plan into the open project. An unfinished room stays in local storage across a reload.
 - A doubtful shot warns without blocking: opposite walls, a meter result that doesn't match its sides, a length under 5 cm or over 60 m, a ceiling outside 6–14 ft, or a reshoot that jumps by more than 10%. Keep stores a checked flag so the note does not return.
+- Shots per reading can be 2 or 3. Plain distance presses are averaged (the median when one of three sits apart), the individual shots are kept, and a spread wider than 0.5% or 1/4 in (6 mm) warns before the value is kept. Live can also hold a running mean with Reset and Save mean. Area, volume, and Pythagoras stay one shot. The default is still 1.
 - Materials estimates paint, drywall, flooring, and trim from a room, offline. An optional Ask Grok button sends only that estimate if you save your own xAI key on the device.
 
 **App shell** — installable, works offline after the first load, dark / light / high-contrast themes, large tap targets, audit trail.
@@ -121,7 +122,7 @@ Opening `index.html` via `file://` will not work. ES modules and the service wor
 
 Push to a repository, then Settings → Pages → deploy from branch `main`, folder `/`. Paths are relative, so the app works under `/<repo>/`. Serve it with https if a phone should use Bluetooth; an `http://192.168…` address is not a secure context.
 
-On every release, bump `APP_VERSION` in `js/version.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.14`, derived from that constant. Decimal feet show three places, including trailing zeros (`4.100 ft`), the same way the S50 screen does. Feet-and-inches and metric lengths are unchanged. DXF coordinates stay at full precision.
+On every release, bump `APP_VERSION` in `js/version.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.15`, derived from that constant. Decimal feet show three places, including trailing zeros (`4.100 ft`), the same way the S50 screen does. Feet-and-inches and metric lengths are unchanged. DXF coordinates stay at full precision.
 
 ## Releases
 

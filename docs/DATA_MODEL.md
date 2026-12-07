@@ -10,7 +10,7 @@ Structured data lives in one JSON document in `localStorage["measureledger.v1"]`
 ## Root
 ```json
 { "schemaVersion": 3, "projects": [], "measurements": [], "audit": [], "rooms": [], "calcs": [],
-  "settings": { "unit": "ftin", "theme": "dark", "denom": 16, "ftDigits": 3, "lastBackupAt": null } }
+  "settings": { "unit": "ftin", "theme": "dark", "denom": 16, "ftDigits": 3, "shots": 1, "lastBackupAt": null } }
 ```
 
 ## Project
@@ -30,7 +30,9 @@ Structured data lives in one JSON document in `localStorage["measureledger.v1"]`
 | id | string | `m_…` |
 | projectId | string | |
 | label | string | "North wall" |
-| value | number\|null | canonical (m / m² / m³ / °). `null` = placeholder from a template |
+| value | number\|null | canonical (m / m² / m³ / °). `null` = placeholder from a template. An averaged distance stores the mean, or the median when one of three shots is an outlier |
+| shots | object[]\|absent | individual distance shots `{ value, counts, at }` when more than one was averaged. Absent on older saves and on a single shot |
+| spread | number\|absent | max − min of `shots`, in metres |
 | kind | `length\|area\|volume\|angle\|slope` | slope = roof pitch, stored in degrees |
 | unit | string | unit the value was entered in |
 | original | string | raw input text |
@@ -75,7 +77,7 @@ Annotations are normalized to the image (0–1): `{ t: arrow|line|box|text|pin, 
 - **XLSX**: Measurements, Rooms, Walls, Form and Calculations sheets, written by the built-in `js/xlsx.js` (stored ZIP, no dependencies).
 - **DXF** (R12 ASCII, meters): layers WALLS, OPENINGS, LABELS and optionally WALLS3D (3DFACE walls extruded to room height). Y is flipped to DXF y-up.
 - **Points CSV**: `Point,X,Y,Z,Room,Floor,Label,Unit` for every corner, Moasure style, in m or ft.
-- **CSV**: UTF-8 BOM, CRLF, columns `id,label,value_display,value_m,kind,mode,unit,reference,tags,notes,favorite,source,createdAt,updatedAt`. Re-importing prefers `value_m`; otherwise parses `value`/`value_display`.
+- **CSV**: UTF-8 BOM, CRLF, columns `id,label,value_display,value_m,kind,mode,unit,reference,tags,notes,favorite,source,createdAt,updatedAt,shots,spread_m`. `shots` is the individual metres separated by `;`, and `spread_m` is max − min. Both are blank when the reading was a single shot. Re-importing prefers `value_m`; otherwise parses `value`/`value_display`. A file without the shots columns still imports.
 
 ## Migrations (`js/model.js#migrate`)
 Pure, idempotent, never mutates input.

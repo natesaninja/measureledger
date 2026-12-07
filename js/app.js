@@ -10,6 +10,7 @@ import { agoText, clearLive, formatLiveReading, loadLive, pushReading, readingFr
 import { createS50Link, routeMeterReading, statusLabel } from './s50-link.js';
 import { applyAreaFrame, applyReading, backStep, gotoStep, loadCapture, measurementDrafts, planFromCapture, redoLast, roomMath, saveCapture, skipStep, startSession } from './room-capture.js';
 import { checkPlausible, checkReshoot, crossCheck, readingWarnings, roomWarnings } from './sanity.js';
+import { dropOutlier, isRepeatableDistance, liveSpotWarning, pushDistance, pushRunning, settleShots, shotsSetting, shotValues, spreadWarning } from './repeat.js';
 import { APP_VERSION, appVersionLabel, updateHint } from './version.js';
 import { toCSV, parseImport } from './csv.js';
 import { estimateRoom, DOOR_W_M, DOOR_H_M, WINDOW_W_M, WINDOW_H_M, DEFAULT_COATS, DEFAULT_COVERAGE_SQFT, DEFAULT_WASTE, TILE_WASTE } from './estimate.js';
@@ -137,7 +138,7 @@ function measItem(m, showProject) {
   return `<li class="item"><button class="star ${m.favorite ? 'on' : ''}" data-mfav="${m.id}" aria-label="Favorite">★</button>
   <div class="main" data-edit="${m.id}" role="button" tabindex="0"><div class="t">${esc(m.label || '(unlabeled)')}</div>
   <div class="s">${p ? `<a href="#/p/${p.id}">${esc(p.name)}</a> · ` : ''}${m.mode}${m.reference ? ` · ref ${esc(m.reference)}` : ''}${m.group ? ` · ${esc(m.group)}` : ''} · ${m.measuredAt.slice(0, 10)}
-  ${(m.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('')}${m.notes ? `<br>${esc(m.notes)}` : ''}</div></div>
+  ${(m.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('')}${m.notes ? `<br>${esc(m.notes)}` : ''}${m.shots?.length > 1 ? `<br>${m.shots.length} shots · spread ${esc(fl(m.spread))}` : ''}</div></div>
   <div class="val">${esc(fmt(m))}</div></li>`;
 }
 function bindMeasList(rerender) {
@@ -240,8 +241,8 @@ async function projectMenu(p) {
 async function exportXLSX(p) {
   const [{ buildXLSX }, { floorData }] = await Promise.all([import('./xlsx.js'), import('./sketch.js')]);
   const ms = measOf(p.id); const dual = ['m', 'cm', 'mm'].includes(unit()) ? 'ftin' : 'm';
-  const sheets = [{ name: 'Measurements', rows: [['Group', 'Label', 'Value', `Value (${dual})`, 'Canonical (m / m² / m³ / °)', 'Kind', 'Mode', 'Reference', 'Tags', 'Notes', 'Measured at', 'Source'],
-    ...ms.map(m => [m.group, m.label, m.value == null ? '' : formatValue(m, unit(), disp()), m.value == null ? '' : formatValue(m, dual, disp()), m.value ?? '', m.kind, m.mode, m.reference, (m.tags || []).join('; '), m.notes, m.measuredAt.replace('T', ' ').slice(0, 19), m.source])] }];
+  const sheets = [{ name: 'Measurements', rows: [['Group', 'Label', 'Value', `Value (${dual})`, 'Canonical (m / m² / m³ / °)', 'Kind', 'Mode', 'Reference', 'Tags', 'Notes', 'Measured at', 'Source', 'Shots', 'Spread (m)'],
+    ...ms.map(m => [m.group, m.label, m.value == null ? '' : formatValue(m, unit(), disp()), m.value == null ? '' : formatValue(m, dual, disp()), m.value ?? '', m.kind, m.mode, m.reference, (m.tags || []).join('; '), m.notes, m.measuredAt.replace('T', ' ').slice(0, 19), m.source, m.shots?.length > 1 ? m.shots.map(s => s.value ?? s).join(';') : '', m.shots?.length > 1 && m.spread != null ? m.spread : ''])] }];
   const { rooms, solved } = floorData(ctx, p.id, null);
   if (rooms.length) {
     sheets.push({ name: 'Rooms', rows: [['Floor', 'Room', 'Floor area m²', 'Perimeter m', 'Height m', 'Gross wall m²', 'Openings m²', 'Net wall m²', 'Volume m³', 'Closure gap m'], ...rooms.map((r, i) => { const s = solved[i]; return [r.floor, r.name, +s.area.toFixed(4), +s.perimeter.toFixed(4), r.height, +s.grossWall.toFixed(4), +s.openingArea.toFixed(4), +s.netWall.toFixed(4), +s.volume.toFixed(4), +s.closure.toFixed(4)]; })] });
@@ -463,8 +464,13 @@ function showBleBanner(text, tone) {
 }
 
 // ---------- Live S50 ----------
-let liveHist = loadLive();
+const loadedLive = loadLive();
+let liveHist = { readings: loadedLive.readings || [] };
+let liveRepeat = loadedLive.repeat || { on: false, shots: [], checked: false };
+let liveGroup = loadedLive.group || { shots: [] };
 let capture = loadCapture();
+function savePacked() { saveLive({ readings: liveHist.readings, repeat: liveRepeat, group: liveGroup }); }
+const shotsPer = () => shotsSetting(db.settings.shots);
 let capturePending = null;
 let captureFlash = false;
 let liveFlash = false;
@@ -492,27 +498,57 @@ function paintOpenScreen() {
   else if (h.split('?')[0] === '#/ble') refreshLab();
 }
 
+function shotLine(shots) { return (shots || []).map(s => esc(fl(s.value ?? s))).join(' · '); }
+function shotOpts() { return { unit: unit(), denom: db.settings.denom, ftDigits: ftDigits() }; }
+function averagedRow(reading) {
+  const row = readingFromDecoded({
+    value: reading.value, kind: 'length', counts: reading.counts, mode: 0, modeName: 'distance', final: true, checksumOk: true, text: '',
+  }, { at: reading.at, hex: reading.hex || '', deviceName: meter.state().name, deviceId: meter.state().id });
+  if (!row) return null;
+  if (reading.shots?.length > 1) { row.shots = reading.shots; row.spread = reading.spread ?? null; }
+  return row;
+}
 function viewLive() {
   const latest = liveHist.readings[0];
   const link = meter.state();
   const status = statusLabel(link);
-  const shown = liveProgress ? formatLiveReading(liveProgress, unit(), db.settings.denom, ftDigits()) : latest ? formatLiveReading(latest, unit(), db.settings.denom, ftDigits()) : { hero: '—', detail: '', line: '—' };
+  const repeatSettled = liveRepeat.on && liveRepeat.shots?.length ? settleShots(liveRepeat.shots, shotOpts()) : null;
+  const partial = !liveRepeat.on && liveGroup.shots?.length ? liveGroup.shots : null;
+  const heldShown = liveGroup.held && liveGroup.settled ? formatLiveReading({ value: liveGroup.settled.value, kind: 'length', shots: liveGroup.settled.shots, spread: liveGroup.settled.spread }, unit(), db.settings.denom, ftDigits()) : null;
+  const repeatShown = repeatSettled?.value != null ? formatLiveReading({ value: repeatSettled.value, kind: 'length', shots: repeatSettled.shots, spread: repeatSettled.spread }, unit(), db.settings.denom, ftDigits()) : null;
+  const partialShown = partial ? formatLiveReading({ value: partial[partial.length - 1].value, kind: 'length' }, unit(), db.settings.denom, ftDigits()) : null;
+  const shown = liveProgress ? formatLiveReading(liveProgress, unit(), db.settings.denom, ftDigits()) : (repeatShown || heldShown || partialShown || (latest ? formatLiveReading(latest, unit(), db.settings.denom, ftDigits()) : { hero: '—', detail: '', line: '—' }));
   const hero = shown.hero;
   const rows = liveHist.readings.map(r => {
     const line = formatLiveReading(r, unit(), db.settings.denom, ftDigits()).line;
-    const note = readingWarnings(r).map(w => w.message).join(' ');
-    const warn = note ? `<p class="warn-inline">${esc(note)} <button type="button" data-keep-live="${esc(r.id)}">Keep</button> <button type="button" data-reshoot-live="${esc(r.id)}">Reshoot</button></p>` : '';
+    const sw = !r.checked && r.shots?.length > 1 ? spreadWarning(shotValues(r.shots), unit(), disp()) : null;
+    const note = [...(!r.checked ? readingWarnings(r).map(w => w.message) : []), sw?.message].filter(Boolean).join(' ');
+    const drop = sw?.code === 'shot-outlier' ? `<button type="button" data-drop-live="${esc(r.id)}">Drop</button>` : '';
+    const warn = note ? `<p class="warn-inline">${esc(note)} <button type="button" data-keep-live="${esc(r.id)}">Keep</button> <button type="button" data-reshoot-live="${esc(r.id)}">Reshoot</button> ${drop}</p>` : '';
     return `<li class="item live-row"><div class="main"><div class="t">${esc(line)}</div><div class="when">${esc(new Date(r.at).toLocaleString())}${r.deviceName ? ` · ${esc(r.deviceName)}` : ''}</div>${warn}</div><button class="chip fix" data-save="${esc(r.id)}">Save</button></li>`;
   }).join('');
   const connectLabel = link.phase === 'connecting' ? 'Connecting…' : link.phase === 'connected' ? 'Disconnect' : (link.name ? 'Reconnect' : 'Connect');
   const roomBtn = capture ? `Resume ${capture.roomName}` : 'Measure a room';
+  const sw = repeatSettled && !liveRepeat.checked ? repeatSettled.warning : null;
+  const spot = liveRepeat.on && !liveRepeat.checked ? liveSpotWarning(liveRepeat.shots) : null;
+  const repeatWarn = [sw?.message, spot?.message].filter(Boolean).join(' ');
+  const repeatCard = `<div class="card"><label><input type="checkbox" id="bRepeat" ${liveRepeat.on ? 'checked' : ''}> Repeat / average</label>
+   ${liveRepeat.on ? `<p>${repeatSettled ? `Mean ${esc(fl(repeatSettled.value))} · ${liveRepeat.shots.length} shots · spread ${esc(fl(repeatSettled.spread))}` : 'Press measure. Each distance shot joins the average.'}</p>
+    ${liveRepeat.shots?.length ? `<p class="s">${shotLine(liveRepeat.shots)}</p>` : ''}
+    ${repeatWarn ? `<p class="warn-inline">${esc(repeatWarn)} <button type="button" id="bRepKeep">Keep</button> <button type="button" id="bRepReshoot">Reshoot</button>${sw?.code === 'shot-outlier' ? ' <button type="button" id="bRepDrop">Drop</button>' : ''}</p>` : ''}
+    <div class="row"><button type="button" id="bRepReset">Reset</button><button type="button" id="bRepSave" ${liveRepeat.shots?.length ? '' : 'disabled'}>Save mean</button></div>` : `<p class="s">A running mean, count, and spread of consecutive distance shots.${shotsPer() > 1 ? ` With this off, each reading is ${shotsPer()} shots.` : ''}</p>`}</div>`;
+  const groupCard = !liveRepeat.on && shotsPer() > 1 ? `<div class="card"><p>${liveGroup.held ? 'Shots ready' : `Shot ${liveGroup.shots?.length || 0} of ${shotsPer()}`}</p>
+    ${partial ? `<p class="s">${shotLine(partial)}</p>` : '<p class="s">Distance shots wait for the set, then the mean is saved. Area, volume, and Pythagoras stay one shot.</p>'}
+    ${liveGroup.held ? `<p class="warn-inline">${esc(liveGroup.warning?.message || 'Shots differ')} <button type="button" id="bGrpKeep">Keep</button> <button type="button" id="bGrpReshoot">Reshoot</button>${liveGroup.warning?.code === 'shot-outlier' ? ' <button type="button" id="bGrpDrop">Drop</button>' : ''}</p>` : ''}</div>` : '';
   app.innerHTML = `${capture ? `<p class="card banner info">Room in progress: ${esc(capture.roomName)}. <a href="#/capture">Resume</a></p>` : ''}
    <p class="live-status" id="liveStatus">${esc(status)}</p>
    ${link.error ? `<p class="s bad">${esc(link.error)}</p>` : ''}
    <div class="live-hero${liveFlash ? ' flash' : ''}" id="liveHero">${esc(hero)}</div>
    ${shown.detail ? `<p class="live-ago">${esc(shown.detail)}</p>` : ''}
-   <p class="live-ago" id="liveAgo">${liveProgress && !latest ? '' : latest ? esc(agoText(latest.at)) : 'Press measure on the meter'}</p>
+   <p class="live-ago" id="liveAgo">${liveProgress ? '' : (repeatSettled || partial || heldShown) ? '' : latest ? esc(agoText(latest.at)) : 'Press measure on the meter'}</p>
    <div class="live-dock"><button class="primary" id="bLiveGo" ${link.phase === 'connecting' ? 'disabled' : ''}>${esc(connectLabel)}</button>${link.phase === 'disconnected' && link.error ? '<button id="bLiveAll">Show all devices</button>' : ''}</div>
+   ${repeatCard}
+   ${groupCard}
    <button id="bRoom" style="width:100%;min-height:56px;margin-bottom:.6rem">${esc(roomBtn)}</button>
    <h2>Recent</h2>
    ${rows ? `<ul class="list">${rows}</ul>` : '<p class="empty">No readings yet.</p>'}
@@ -521,12 +557,57 @@ function viewLive() {
   $('#bLiveGo').onclick = () => { if (meter.state().phase === 'connected') meter.disconnect(); else meter.connect('s50'); };
   $('#bRoom').onclick = () => { location.hash = '#/capture'; };
   $('#bLiveAll')?.addEventListener('click', () => meter.connect('all'));
+  $('#bRepeat').onchange = e => { liveRepeat = { ...liveRepeat, on: e.target.checked }; savePacked(); viewLive(); };
+  $('#bRepReset')?.addEventListener('click', () => { liveRepeat = { ...liveRepeat, shots: [], checked: false }; savePacked(); viewLive(); });
+  $('#bRepKeep')?.addEventListener('click', () => { liveRepeat = { ...liveRepeat, checked: true }; savePacked(); viewLive(); });
+  $('#bRepReshoot')?.addEventListener('click', () => { liveRepeat = { ...liveRepeat, shots: [], checked: false }; savePacked(); viewLive(); });
+  $('#bRepDrop')?.addEventListener('click', () => {
+    const next = dropOutlier(liveRepeat.shots, shotOpts());
+    if (!next) return;
+    liveRepeat = { ...liveRepeat, shots: next.shots, checked: false };
+    savePacked(); viewLive();
+  });
+  $('#bRepSave')?.addEventListener('click', () => {
+    const settled = settleShots(liveRepeat.shots, shotOpts());
+    const row = settled.reading && averagedRow(settled.reading);
+    if (!row) return;
+    liveHist = pushReading(liveHist, row);
+    savePacked(); viewLive();
+    saveLiveRow(row.id);
+  });
+  $('#bGrpKeep')?.addEventListener('click', () => {
+    const row = liveGroup.settled && averagedRow(liveGroup.settled);
+    if (!row) return;
+    row.checked = true;
+    liveHist = pushReading(liveHist, row);
+    liveGroup = { shots: [] };
+    savePacked(); viewLive();
+  });
+  $('#bGrpReshoot')?.addEventListener('click', () => { liveGroup = { shots: [] }; savePacked(); viewLive(); });
+  $('#bGrpDrop')?.addEventListener('click', () => {
+    const next = dropOutlier(liveGroup.shots, shotOpts());
+    if (!next) return;
+    if (next.warning) liveGroup = { shots: next.shots, held: true, warning: next.warning, settled: next.reading };
+    else {
+      const row = averagedRow(next.reading);
+      if (row) liveHist = pushReading(liveHist, row);
+      liveGroup = { shots: [] };
+    }
+    savePacked(); viewLive();
+  });
   app.querySelectorAll('[data-save]').forEach(b => b.onclick = () => saveLiveRow(b.dataset.save));
-  app.querySelectorAll('[data-keep-live]').forEach(b => b.onclick = () => { const r = liveHist.readings.find(x => x.id === b.dataset.keepLive); if (r) { r.checked = true; saveLive(liveHist); viewLive(); } });
-  app.querySelectorAll('[data-reshoot-live]').forEach(b => b.onclick = () => { liveHist = { readings: liveHist.readings.filter(x => x.id !== b.dataset.reshootLive) }; saveLive(liveHist); viewLive(); });
+  app.querySelectorAll('[data-keep-live]').forEach(b => b.onclick = () => { const r = liveHist.readings.find(x => x.id === b.dataset.keepLive); if (r) { r.checked = true; savePacked(); viewLive(); } });
+  app.querySelectorAll('[data-reshoot-live]').forEach(b => b.onclick = () => { liveHist = { readings: liveHist.readings.filter(x => x.id !== b.dataset.reshootLive) }; savePacked(); viewLive(); });
+  app.querySelectorAll('[data-drop-live]').forEach(b => b.onclick = () => {
+    const r = liveHist.readings.find(x => x.id === b.dataset.dropLive);
+    const next = r && dropOutlier(r.shots, shotOpts());
+    if (!next?.reading) return;
+    r.value = next.value; r.shots = next.shots; r.spread = next.spread; r.checked = !next.warning;
+    savePacked(); viewLive();
+  });
   $('#bLiveClear')?.addEventListener('click', async () => {
     if (await confirmBox('Clear the recent S50 readings on this phone?', 'Clear history')) {
-      liveHist = clearLive(); saveLive(liveHist); viewLive();
+      liveHist = clearLive(); liveRepeat = { on: false, shots: [], checked: false }; liveGroup = { shots: [] }; savePacked(); viewLive();
     }
   });
   clearInterval(liveAgoTimer);
@@ -540,14 +621,15 @@ function viewLive() {
 async function saveLiveRow(id) {
   const r = liveHist.readings.find(x => x.id === id); if (!r) return;
   const projects = db.projects.filter(p => !p.archived);
-  const warns = readingWarnings(r);
+  const sw = !r.checked && r.shots?.length > 1 ? spreadWarning(shotValues(r.shots), unit(), disp()) : null;
+  const warns = [...readingWarnings(r), ...(sw ? [sw] : [])];
   const res = await modal('Save reading', `<p>${esc(formatLiveReading(r, unit(), db.settings.denom, ftDigits()).line)} · ${esc(new Date(r.at).toLocaleString())}</p>
     ${warns.length ? `<p class="warn-inline">${esc(warns.map(w => w.message).join(' '))}</p>` : ''}
     <label>Project</label><select name="pid"><option value="">New project…</option>${projects.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
     <label>New project name</label><input name="pname" placeholder="Bathroom">
     <label>Label</label><input name="label" placeholder="Wall A">`, warns.length ? [{ v: 'keep', label: 'Keep', cls: 'primary' }, { v: 'reshoot', label: 'Reshoot' }] : [{ v: 'ok', label: 'Save', cls: 'primary' }]);
   if (!res) return;
-  if (res.action === 'reshoot') { liveHist = { readings: liveHist.readings.filter(x => x.id !== r.id) }; saveLive(liveHist); viewLive(); return; }
+  if (res.action === 'reshoot') { liveHist = { readings: liveHist.readings.filter(x => x.id !== r.id) }; savePacked(); viewLive(); return; }
   let pid = res.data.get('pid');
   if (!pid) {
     const p = newProject({ name: res.data.get('pname').trim() || 'Live readings' });
@@ -565,15 +647,49 @@ async function saveLiveRow(id) {
   ].filter(Boolean).join('; ');
   const line = formatLiveReading(r, unit(), db.settings.denom, ftDigits()).line;
   const n = newMeasurement({ projectId: pid, label, value: r.value, kind, unit: measUnit, original: line, source: 'ble', mode, notes, measuredAt: r.at, device: { model: 'S50', name: r.deviceName, id: r.deviceId, raw: r.hex } });
+  if (r.shots?.length > 1) { n.shots = r.shots; n.spread = r.spread ?? null; }
   if (warns.length || r.checked) n.checked = true;
-  r.checked = !!n.checked; saveLive(liveHist);
+  r.checked = !!n.checked; savePacked();
   db.measurements.push(n);
   log(db, 'create', 'measurement', n.id, `S50 "${label}" ${line}`, pid);
   touch(pid); persist(); toast('Saved to project');
 }
 
+function commitCaptureShot(reading, now) {
+  const hit = applyReading({ ...capture, group: null }, reading, now, { force: true });
+  if (hit.action !== 'filled') return false;
+  capture = noteCross(hit.session, { value: reading.value, kind: 'length', modeName: 'distance' });
+  capturePending = null;
+  captureFlash = true;
+  saveCapture(capture);
+  if (!(location.hash || '').startsWith('#/capture')) {
+    const label = capture.steps[capture.lastFilled]?.label || 'Step';
+    toast(`${label} · ${fl(reading.value)}`);
+  }
+  return true;
+}
+function feedGroup(row) {
+  const now = Date.parse(row.at) || Date.now();
+  const hit = pushDistance(capture.group || { shots: [] }, row, { ...shotOpts(), now, shotsPer: shotsPer() });
+  if (hit.action === 'echo' || hit.action === 'drop') return hit.action;
+  if (hit.action === 'partial' || hit.action === 'warn') {
+    capture = { ...capture, group: hit.group };
+    captureFlash = true;
+    saveCapture(capture);
+    if (!(location.hash || '').startsWith('#/capture')) {
+      const label = capture.steps[capture.index]?.label || 'Shot';
+      toast(`${label} · ${hit.group.shots.length} of ${shotsPer()} · ${fl(row.value)}`);
+    }
+    return hit.action;
+  }
+  commitCaptureShot(hit.reading, now);
+  return 'filled';
+}
 function feedCapture(row) {
   if (!capture) return 'idle';
+  if (capture.group?.held) return 'held';
+  if (isRepeatableDistance(row) && shotsPer() > 1) return feedGroup(row);
+  if (capture.group?.shots?.length) capture = { ...capture, group: null };
   const now = Date.parse(row.at) || Date.now();
   if (row.kind === 'area' && row.side1 != null && row.side2 != null) {
     const areaHit = applyAreaFrame(capture, row, now);
@@ -684,15 +800,19 @@ function captureRun() {
   const cur = s.steps[s.index];
   const link = meter.state();
   const status = statusLabel(link);
-  const hero = cur?.value != null ? fl(cur.value) : (s.status === 'review' ? 'Done' : '—');
+  const held = s.group?.held ? s.group : null;
+  const partialShots = s.group?.shots?.length && !held ? s.group.shots : null;
+  const hero = held?.settled ? fl(held.settled.value) : cur?.value != null ? fl(cur.value) : partialShots ? fl(partialShots[partialShots.length - 1].value) : (s.status === 'review' ? 'Done' : '—');
   const math = roomMath(s);
-  const rows = s.steps.map((st, i) => `<li><button type="button" class="cap-step${i === s.index ? ' on' : ''}" data-step="${i}"><span>${esc(st.label)}</span><b>${st.value != null ? esc(fl(st.value)) : (st.skipped ? 'skipped' : '—')}</b></button></li>`).join('');
+  const rows = s.steps.map((st, i) => `<li><button type="button" class="cap-step${i === s.index ? ' on' : ''}" data-step="${i}"><span>${esc(st.label)}</span><b>${st.value != null ? `${esc(fl(st.value))}${st.shots?.length > 1 ? ` · ${st.shots.length} shots · spread ${esc(fl(st.spread))}` : ''}` : (st.skipped ? 'skipped' : '—')}</b></button></li>`).join('');
   const dup = capturePending ? `<div class="card banner warn">Same reading again (${esc(formatLiveReading(capturePending, unit(), db.settings.denom, ftDigits()).line)}). <button type="button" id="bUseDup">Use it</button></div>` : '';
   const choice = s.choice;
   const jump = choice ? checkReshoot(choice.previous, choice.next) : null;
   const choiceHtml = choice ? `<p class="warn-inline">${esc(jump?.message || 'Pick a shot')} <button type="button" id="pickPrev">${esc(fl(choice.previous))}</button> <button type="button" id="pickNext">${esc(fl(choice.next))}</button></p>` : '';
   const warns = roomWarnings(s, { unit: unit(), denom: db.settings.denom, ftDigits: ftDigits() });
   const warnHtml = warns.map((w, i) => `<p class="warn-inline">${esc(w.message)} <button type="button" data-keep="${i}">Keep</button> <button type="button" data-reshoot="${i}">Reshoot</button></p>`).join('');
+  const shotHtml = shotsPer() > 1 && s.status !== 'review' ? `<p class="s">${partialShots ? `Shot ${partialShots.length} of ${shotsPer()}: ${shotLine(partialShots)}` : held ? `Shots: ${shotLine(held.shots)}` : `This distance step takes ${shotsPer()} shots, then saves the mean.`}</p>` : '';
+  const heldHtml = held ? `<p class="warn-inline">${esc(held.warning?.message || 'Shots differ')} <button type="button" id="shotKeep">Keep</button> <button type="button" id="shotReshoot">Reshoot</button>${held.warning?.code === 'shot-outlier' ? ' <button type="button" id="shotDrop">Drop</button>' : ''}</p>` : '';
   const square = !math?.square ? '' : math.square.square
     ? `<p class="s">Square. Diagonal matches ${esc(lenBoth(math.square.ideal))}.</p>`
     : `<p class="banner warn">Out of square by ${esc(lenBoth(Math.abs(math.square.diff)))} (over 1/2"). Expected ${esc(lenBoth(math.square.ideal))}.</p>`;
@@ -706,6 +826,8 @@ function captureRun() {
    ${link.error ? `<p class="s bad">${esc(link.error)}</p>` : ''}
    ${dup}
    ${choiceHtml}
+   ${shotHtml}
+   ${heldHtml}
    ${warnHtml}
    <h1 class="cap-prompt${captureFlash ? ' flash' : ''}">${esc(s.status === 'review' ? `${s.roomName} complete` : (cur?.prompt || 'Measure'))}</h1>
    <div class="live-hero${captureFlash ? ' flash' : ''}">${esc(hero)}</div>
@@ -733,6 +855,21 @@ function captureRun() {
     const hit = applyReading(capture, { value: c.next, at: c.at, counts: c.counts }, Date.now(), { force: true });
     const steps = (hit.session || capture).steps.map((st, n) => n === c.index ? { ...st, checked: true } : st);
     capture = { ...(hit.session || capture), steps, choice: null }; saveCapture(capture); captureRun();
+  });
+  $('#shotKeep')?.addEventListener('click', () => {
+    const settled = capture.group?.settled;
+    if (!settled || !commitCaptureShot(settled, Date.now())) return;
+    const i = capture.lastFilled;
+    capture = { ...capture, steps: capture.steps.map((st, n) => n === i ? { ...st, checked: true } : st), group: null };
+    saveCapture(capture); captureRun();
+  });
+  $('#shotReshoot')?.addEventListener('click', () => { capture = { ...capture, group: null }; saveCapture(capture); captureRun(); });
+  $('#shotDrop')?.addEventListener('click', () => {
+    const next = dropOutlier(capture.group?.shots || [], shotOpts());
+    if (!next) return;
+    if (next.warning) { capture = { ...capture, group: { shots: next.shots, held: true, warning: next.warning, settled: next.reading } }; saveCapture(capture); }
+    else commitCaptureShot(next.reading, Date.now());
+    captureRun();
   });
   app.querySelectorAll('[data-keep]').forEach(b => b.onclick = () => {
     const w = warns[+b.dataset.keep]; if (!w) return;
@@ -787,8 +924,11 @@ async function saveRoomCapture() {
     if (existing) {
       existing.value = d.value; existing.label = d.label; existing.group = d.group; existing.mode = d.mode; existing.updatedAt = now();
       if (d.measuredAt) existing.measuredAt = d.measuredAt;
+      if (d.shots?.length > 1) { existing.shots = d.shots; existing.spread = d.spread ?? null; }
+      else { delete existing.shots; delete existing.spread; }
     } else {
-      const n = newMeasurement({ projectId: pid, label: d.label, value: d.value, kind: 'length', unit: 'm', original: d.counts != null ? `${d.counts} × 0.1 mm` : fl(d.value), source: 'ble', mode: d.mode, group: d.group, tags: ['room'], measuredAt: d.measuredAt || now(), device: { model: 'S50', name: meter.state().name, id: meter.state().id } });
+      const n = newMeasurement({ projectId: pid, label: d.label, value: d.value, kind: 'length', unit: 'm', original: d.shots?.length > 1 ? `${fl(d.value)} (${d.shots.length} shots)` : (d.counts != null ? `${d.counts} × 0.1 mm` : fl(d.value)), source: 'ble', mode: d.mode, group: d.group, tags: ['room'], measuredAt: d.measuredAt || now(), device: { model: 'S50', name: meter.state().name, id: meter.state().id } });
+      if (d.shots?.length > 1) { n.shots = d.shots; n.spread = d.spread ?? null; }
       if (step?.checked) n.checked = true;
       db.measurements.push(n);
       if (step) step.measId = n.id;
@@ -913,6 +1053,31 @@ function refreshLab() {
   else if (link.error) showBleBanner(link.error, 'warn');
   else if (link.phase === 'disconnected') showBleBanner('', 'info');
 }
+function takeLiveDistance(row) {
+  const now = Date.now();
+  if (liveRepeat.on) {
+    const hit = pushRunning(liveRepeat.shots, row, { now });
+    if (hit.action !== 'took') return;
+    liveRepeat = { ...liveRepeat, shots: hit.shots, checked: false };
+    liveFlash = true;
+    savePacked();
+    return;
+  }
+  if (liveGroup.held) return;
+  const hit = pushDistance(liveGroup, row, { ...shotOpts(), now, shotsPer: shotsPer() });
+  if (hit.action === 'echo' || hit.action === 'drop') return;
+  if (hit.action === 'partial' || hit.action === 'warn') {
+    liveGroup = hit.group;
+    liveFlash = true;
+    savePacked();
+    return;
+  }
+  const averaged = hit.reading && averagedRow(hit.reading);
+  if (averaged) liveHist = pushReading(liveHist, averaged);
+  liveGroup = { shots: [] };
+  liveFlash = true;
+  savePacked();
+}
 function handleMeterEvent(e) {
   if (e.t !== 'state') {
     bleLog.push({ at: now(), ...e });
@@ -925,8 +1090,11 @@ function handleMeterEvent(e) {
       const row = readingFromDecoded(e.decoded, { hex: e.hex || '', deviceName: e.name || meter.state().name, deviceId: e.id || meter.state().id });
       if (row) {
         liveProgress = null;
-        const routed = routeMeterReading(row, { captureActive: !!capture && row.kind !== 'volume', history: liveHist, push: pushReading, onCapture: feedCapture });
-        if (routed.dest === 'history') { liveHist = routed.history; saveLive(liveHist); liveFlash = true; }
+        if (!capture && isRepeatableDistance(row) && (liveRepeat.on || shotsPer() > 1)) takeLiveDistance(row);
+        else {
+          const routed = routeMeterReading(row, { captureActive: !!capture && row.kind !== 'volume', history: liveHist, push: pushReading, onCapture: feedCapture });
+          if (routed.dest === 'history') { liveHist = routed.history; savePacked(); liveFlash = true; }
+        }
       }
     }
   }
@@ -1060,7 +1228,9 @@ function viewSettings() {
   <div class="card"><label>Theme</label><select id="theme">${[['dark', 'Dark'], ['light', 'Light'], ['contrast', 'High contrast (outdoor)']].map(([v, l]) => `<option value="${v}" ${v === s.theme ? 'selected' : ''}>${l}</option>`).join('')}</select>
    <label>Display units</label><select id="unit">${UNITS.map(([v, l]) => `<option value="${v}" ${v === s.unit ? 'selected' : ''}>${l}</option>`).join('')}</select>
    <label>Fraction precision (ft-in)</label><select id="denom">${[2, 4, 8, 16, 32].map(d => `<option ${d === s.denom ? 'selected' : ''}>${d}</option>`).join('')}</select>
-   <label>Decimal feet</label><select id="ftDigits">${[1, 2, 3, 4].map(d => `<option value="${d}" ${d === (s.ftDigits ?? 3) ? 'selected' : ''}>${d} places</option>`).join('')}</select></div>
+   <label>Decimal feet</label><select id="ftDigits">${[1, 2, 3, 4].map(d => `<option value="${d}" ${d === (s.ftDigits ?? 3) ? 'selected' : ''}>${d} places</option>`).join('')}</select>
+   <label>Shots per reading</label><select id="shots">${[1, 2, 3].map(n => `<option value="${n}" ${n === shotsPer() ? 'selected' : ''}>${n}</option>`).join('')}</select>
+   <p class="s">2 or 3 plain distance shots are averaged. Three shots with one apart save the median, and you can drop that shot. A spread wider than 0.5% or 1/4 in (6 mm) warns first. Area, volume, and Pythagoras stay one shot.</p></div>
   <h2>Backup</h2><div class="card row"><button id="bk" class="primary">Export full backup (.json)</button><label class="btn" style="margin:0;color:var(--fg)">Restore / import file…<input type="file" id="rs" accept=".json,application/json" hidden></label></div>
   <p class="s">Restore accepts a full backup (replaces all data, after confirm) or a shared project file (added as a new project). Data lives only in this browser (${(bytes / 1024).toFixed(1)} KB) — export backups regularly.</p>
   <p class="s">Last backup: ${s.lastBackupAt ? new Date(s.lastBackupAt).toLocaleString() : 'never'} · backups include photos and voice notes.</p>
@@ -1077,6 +1247,7 @@ function viewSettings() {
   $('#unit').onchange = e => setS('unit', e.target.value);
   $('#denom').onchange = e => setS('denom', +e.target.value);
   $('#ftDigits').onchange = e => setS('ftDigits', +e.target.value);
+  $('#shots').onchange = e => setS('shots', shotsSetting(e.target.value));
   $('#grokSave').onclick = () => { saveGrokKey($('#grokKey').value); $('#grokKey').value = ''; toast('Key saved on this device'); render(); };
   $('#grokClear').onclick = () => { clearGrokKey(); toast('Key cleared'); render(); };
   $('#bk').onclick = async () => {
