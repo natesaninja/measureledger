@@ -8,13 +8,16 @@ export const HALF_INCH_M = 0.0254 / 2;
 
 const clampCount = n => Math.max(0, Math.min(12, Math.floor(Number(n) || 0)));
 
-export function rectangleSteps({ doors = 0, windows = 0 } = {}) {
+export function rectangleSteps({ doors = 0, windows = 0, opposite = false } = {}) {
   const steps = [
     step('length', 'length', 'Wall A length'),
     step('width', 'width', 'Wall B width'),
-    step('height', 'height', 'Height'),
-    step('diagonal', 'diagonal', 'Diagonal check'),
   ];
+  if (opposite) {
+    steps.push(step('lengthOpp', 'length', 'Wall C length', { pair: 'length' }));
+    steps.push(step('widthOpp', 'width', 'Wall D width', { pair: 'width' }));
+  }
+  steps.push(step('height', 'height', 'Height'), step('diagonal', 'diagonal', 'Diagonal check'));
   for (let i = 1; i <= clampCount(doors); i++) {
     steps.push(step(`door${i}w`, 'opening-width', `Door ${i} width`, { opening: 'door', n: i }));
     steps.push(step(`door${i}h`, 'opening-height', `Door ${i} height`, { opening: 'door', n: i }));
@@ -44,7 +47,7 @@ export function startSession(opts = {}) {
     id: opts.id || `cap_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     roomName: String(opts.roomName || '').trim() || 'Room',
     template, projectId: opts.projectId || null,
-    doors: clampCount(opts.doors), windows: clampCount(opts.windows),
+    doors: clampCount(opts.doors), windows: clampCount(opts.windows), opposite: !!opts.opposite,
     steps, index: 0, status: 'active', lastFilled: null,
     lastAt: 0, lastValue: null, lastCounts: null,
     savedRoomId: null, calcId: null,
@@ -219,8 +222,8 @@ export function measurementDrafts(session) {
 
 export function snapshot(session) {
   if (!session) return null;
-  const { id, roomName, template, projectId, doors, windows, steps, index, status, savedRoomId, calcId, lastAt, lastValue, lastCounts, lastFilled } = session;
-  return { id, roomName, template, projectId, doors, windows, steps, index, status, savedRoomId, calcId, lastFilled: lastFilled ?? null, lastAt: lastAt || 0, lastValue: lastValue ?? null, lastCounts: lastCounts ?? null };
+  const { id, roomName, template, projectId, doors, windows, opposite, steps, index, status, savedRoomId, calcId, lastAt, lastValue, lastCounts, lastFilled, choice, cross, checked } = session;
+  return { id, roomName, template, projectId, doors, windows, opposite: !!opposite, steps, index, status, savedRoomId, calcId, lastFilled: lastFilled ?? null, lastAt: lastAt || 0, lastValue: lastValue ?? null, lastCounts: lastCounts ?? null, choice: choice || null, cross: cross || null, checked: !!checked };
 }
 
 export function loadCapture(storage = globalThis.localStorage) {
