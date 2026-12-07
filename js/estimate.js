@@ -29,15 +29,16 @@ function openings(list, count, widthM, heightM) {
   return out;
 }
 
-/** Perimeter, floor, net wall (openings removed), and ceiling. */
+/** Perimeter, floor, net wall (openings removed), and ceiling. A plan shape supplies its own floor and perimeter. */
 export function roomGeometry(input = {}) {
+  const shaped = input.useShape && Number.isFinite(+input.floorM2) && Number.isFinite(+input.perimeterM);
   const lengthM = +input.lengthM || 0;
   const widthM = +input.widthM || 0;
   const heightM = +input.heightM || 0;
   const doors = openings(input.doors, input.doorCount, input.doorWidthM ?? DOOR_W_M, input.doorHeightM ?? DOOR_H_M);
   const windows = openings(input.windows, input.windowCount, input.windowWidthM ?? WINDOW_W_M, input.windowHeightM ?? WINDOW_H_M);
-  const perimeterM = 2 * (lengthM + widthM);
-  const floorM2 = lengthM * widthM;
+  const perimeterM = shaped ? +input.perimeterM : 2 * (lengthM + widthM);
+  const floorM2 = shaped ? +input.floorM2 : lengthM * widthM;
   const grossWallM2 = perimeterM * heightM;
   const openingM2 = [...doors, ...windows].reduce((s, o) => s + o.widthM * o.heightM, 0);
   const doorWidthM = doors.reduce((s, o) => s + o.widthM, 0);

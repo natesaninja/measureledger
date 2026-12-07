@@ -22,6 +22,11 @@ export function planDXF(rooms, solvedList, { extrude = false, labels = true } = 
       s += g(0, 'LINE') + g(8, 'OPENINGS') + g(10, f(seg.a.x + ox)) + g(20, f(-(seg.a.y + oy))) + g(30, f(op.sill || 0)) + g(11, f(seg.b.x + ox)) + g(21, f(-(seg.b.y + oy))) + g(31, f(op.sill || 0));
     }
     if (labels && r.closed && v.length) { const c = v.reduce((a, p) => ({ x: a.x + p.x / v.length, y: a.y + p.y / v.length }), { x: 0, y: 0 }); s += g(0, 'TEXT') + g(8, 'LABELS') + g(10, f(c.x)) + g(20, f(c.y)) + g(30, f(0)) + g(40, f(0.25)) + g(1, `${r.name} ${sol.area.toFixed(2)}m2`); }
+    if (r.closed && v.length > 2) {
+      s += g(0, 'POLYLINE') + g(8, 'WALLS') + g(66, 1) + g(70, 1);
+      for (const p of v) s += g(0, 'VERTEX') + g(8, 'WALLS') + g(10, f(p.x)) + g(20, f(p.y)) + g(30, f(0));
+      s += g(0, 'SEQEND');
+    }
   });
   return s + g(0, 'ENDSEC') + g(0, 'EOF');
 }

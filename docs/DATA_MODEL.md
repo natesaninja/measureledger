@@ -54,7 +54,8 @@ Structured data lives in one JSON document in `localStorage["measureledger.v1"]`
 | height | wall height (m), used for wall/paint area and 3D DXF |
 | pts | `[{x,y}]` corners as drawn (m) |
 | closed | polygon closed? |
-| walls[i] | `{ label?, measId?, length? }` for the wall from pts[i] to pts[i+1]; `length` (m) overrides `measId` |
+| walls[i] | `{ label?, measId?, length?, derived? }` for the wall from pts[i] to pts[i+1]; `length` (m) overrides `measId`. `derived` means a right-angle solve filled it |
+| turns | degrees clockwise (y-down) at the corner after each wall. 90 is the default. Missing on older rooms; a closed outline gets them on read without changing lengths |
 | openings | `[{ wall, type: door\|window\|opening, offset, width, height, sill }]` (m) |
 | diagonals | `[{ a, b, measId?, length? }]` corner indexes, for squareness checks |
 | offset | `{x,y}` position of the room on its floor (m) |

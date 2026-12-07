@@ -20,7 +20,7 @@ function shotCell(m) {
   if (!m.shots || m.shots.length < 2) return '';
   return m.shots.map(s => (s && typeof s === 'object' ? s.value : s)).join(';');
 }
-export function toCSV(measurements, unit = 'ftin', bom = true, ftDigits, estimates) {
+export function toCSV(measurements, unit = 'ftin', bom = true, ftDigits, estimates, walls) {
   const lines = [CSV_COLS.join(',')];
   const opt = ftDigits == null ? undefined : { ftDigits };
   for (const m of measurements) lines.push([m.id, m.label, formatValue(m, unit, opt), m.value, m.kind, m.mode, m.unit, m.reference, (m.tags || []).join(';'), m.notes, m.favorite ? 1 : 0, m.source, m.createdAt, m.updatedAt, shotCell(m), m.shots?.length > 1 && m.spread != null ? m.spread : ''].map(csvEscape).join(','));
@@ -28,6 +28,11 @@ export function toCSV(measurements, unit = 'ftin', bom = true, ftDigits, estimat
     lines.push('');
     lines.push(['section', 'room', 'result'].join(','));
     for (const e of estimates) lines.push(['estimate', e.room, e.result].map(csvEscape).join(','));
+  }
+  if (walls?.length) {
+    lines.push('');
+    lines.push(['section', 'room', 'wall', 'length_m', 'source'].join(','));
+    for (const w of walls) lines.push(['wall', w.room, w.wall, w.length, w.source].map(csvEscape).join(','));
   }
   return (bom ? '\uFEFF' : '') + lines.join('\r\n') + '\r\n';
 }
@@ -44,6 +49,7 @@ export function parseImport(text, { defaultUnit = 'ft', source } = {}) {
     rows.forEach((r, i) => {
       if (!r.some(c => String(c || '').trim())) return;
       if (/^(estimate|section)$/i.test((r[0] || '').trim())) return;
+      if (/^wall$/i.test((r[0] || '').trim()) && !/^(label|name)$/i.test(head[0] || '')) return;
       const g = k => (ci[k] >= 0 ? (r[ci[k]] || '').trim() : '');
       let meters, unit; const kind = g('kind') || 'length';
       if (g('val') !== '' && !isNaN(+g('val'))) { meters = +g('val'); unit = 'm'; }

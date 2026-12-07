@@ -52,11 +52,11 @@ export function solveRoom(room, lookup = () => null) {
   const area = room.closed ? Math.abs(shoelace(verts)) : 0;
   const h = room.height || 0;
   const wallInfo = lengths.map((L, i) => {
-    const ops = room.openings.filter(op => op.wall === i);
+    const ops = (room.openings || []).filter(op => op.wall === i);
     const opArea = ops.reduce((s, op) => s + (op.width || 0) * (op.height || 0), 0);
-    return { index: i, length: L, assigned: assigned[i] != null, label: room.walls[i]?.label || wallName(i), gross: L * h, openings: opArea, net: Math.max(0, L * h - opArea) };
+    return { index: i, length: L, assigned: assigned[i] != null, derived: !!room.walls[i]?.derived, label: room.walls[i]?.label || wallName(i), gross: L * h, openings: opArea, net: Math.max(0, L * h - opArea) };
   });
-  const diagonals = room.diagonals.map(d => {
+  const diagonals = (room.diagonals || []).map(d => {
     const a = verts[d.a], b = verts[d.b]; if (!a || !b) return { ...d, plan: null };
     const plan = dist(a, b); const meas = d.length ?? (d.measId ? lookup(d.measId) : null);
     return { ...d, plan, measured: meas, diff: meas != null ? meas - plan : null };
