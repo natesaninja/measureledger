@@ -410,7 +410,7 @@ export async function scan(log = () => {}, env = currentBleEnv(), mode = 'all') 
     }
   }
   if (sawTuya) log({ t: 'notice', msg: TUYA_NOTICE });
-  if (sawFff1) log({ t: 'notice', msg: 'FFF1 notifications are on. Press the measure button on the meter and leave this page open. Nothing is written to FFF2. The TI OAD service is not touched.' });
+  if (sawFff1) log({ t: 'notice', msg: 'FFF1 notifications are on. Press the measure button on the meter. This connection stays up if you open Live or a room. Nothing is written to FFF2. The TI OAD service is not touched.' });
   return { device: dev, disconnect: () => dev.gatt.disconnect(), fff2 };
 }
 

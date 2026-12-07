@@ -4,7 +4,7 @@ Hash-routed single page. The top bar has Live · Projects · Search · Compare �
 
 | Route | Screen | Status |
 |---|---|---|
-| `#/live` | **Live**: connect the S50, large latest reading, recent list saved on the device, save a row into a project. Measure a room starts a guided capture | ✅ |
+| `#/live` | **Live**: connect the S50, large latest reading, recent list saved on the device, save a row into a project. The connection is the same one the Bluetooth lab and room capture use. Measure a room starts a guided capture | ✅ |
 | `#/capture` | **Measure a room**: one large prompt per step, progress list, redo / skip / back, rectangle area and squareness, save into a project | ✅ |
 | `#/` | **Projects**: favorites first, quick-add, archived toggle, new project from a template, banner when the last backup is >7 days old | ✅ |
 | `#/p/:id` | **Project** with tabs: *Readings* (list + filters), *Plan* (→ editor), *Photos & voice*, *Form* (job form), *Calcs* (saved results). The ⋯ menu has CSV, XLSX, standard/detailed report, plan, share file, rename, archive, delete | ✅ |
