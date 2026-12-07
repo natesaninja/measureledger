@@ -66,7 +66,7 @@ Structured data lives in one JSON document in `localStorage["measureledger.v1"]`
 
 ## Media record (IndexedDB)
 `{ id, kind: photo|audio, mime, blob, projectId, measurementId|null, name, width, height, duration, annotations: [...], createdAt }`
-Annotations are normalized to the image (0–1): `{ t: arrow|line|box|text|pin, x1, y1, x2?, y2?, text?, measId?, color }`. `pin` shows the live value of a saved reading.
+Annotations are normalized to the image (0–1): `{ t: arrow|line|box|text|pin|dim, x1, y1, x2?, y2?, text?, measId?, color }`. A `dim` also stores `value` in meters, `unit` (how it was entered), and `label`. Photos with no `annotations` field still open. `pin` shows the live value of a saved reading. The original image blob is never overwritten; a flattened PNG is rendered for share, the report, and the spreadsheet.
 
 ## Audit entry
 `{ id, at, action: create|update|delete|archive|unarchive|import|export|restore, entity: project|measurement|db, entityId, projectId, summary }` — newest first, capped at 2000.
@@ -74,7 +74,7 @@ Annotations are normalized to the image (0–1): `{ t: arrow|line|box|text|pin, 
 ## Files
 - **Full backup**: `{ app:"MeasureLedger", exportedAt, data:<root>, media:[{...record without blob, b64}] }`. Media is included as base64. Restore validates, refuses newer schemas, migrates older ones, and replaces everything after confirm.
 - **Project file** (share): `{ app, kind:"project", schemaVersion, project, measurements, rooms, calcs }`. Imported as a new project with fresh ids; wall/diagonal reading links are remapped. Media isn't included; use a full backup for that.
-- **XLSX**: Measurements, Rooms, Walls, Form and Calculations sheets, written by the built-in `js/xlsx.js` (stored ZIP, no dependencies).
+- **XLSX**: Measurements, Rooms, Walls, Form, Calculations, and Photo dimensions sheets, written by the built-in `js/xlsx.js` (stored ZIP, no dependencies). Photo dimensions can include the flattened PNG.
 - **DXF** (R12 ASCII, meters): layers WALLS, OPENINGS, LABELS and optionally WALLS3D (3DFACE walls extruded to room height). Y is flipped to DXF y-up.
 - **Points CSV**: `Point,X,Y,Z,Room,Floor,Label,Unit` for every corner, Moasure style, in m or ft.
 - **CSV**: UTF-8 BOM, CRLF, columns `id,label,value_display,value_m,kind,mode,unit,reference,tags,notes,favorite,source,createdAt,updatedAt,shots,spread_m`. `shots` is the individual metres separated by `;`, and `spread_m` is max − min. Both are blank when the reading was a single shot. Re-importing prefers `value_m`; otherwise parses `value`/`value_display`. A file without the shots columns still imports.

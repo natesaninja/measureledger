@@ -48,7 +48,7 @@ The Bluetooth screen when the API is missing. Bluefy on iOS, or Chrome or Edge o
 **Photos and voice**
 
 - Camera or file photos, downscaled, stored in IndexedDB, attached to a project or a reading.
-- Annotator: arrows, lines, boxes, text, and pins that show a saved reading. Export an annotated JPEG.
+- Annotator: arrows, lines, boxes, text, and pins that show a saved reading. A dimension is two taps, then a typed length, a saved reading, or the next S50 shot. The line stays a vector on the photo. Share and the report export a flattened PNG; the original file is unchanged.
 - Voice notes through MediaRecorder.
 
 **Calculators** — roof pitch and rafter length, earthworks, area, volume, Pythagorean, squareness, slope, flooring, drywall, posts, cut list. A result can be saved onto a project.
@@ -122,7 +122,7 @@ Opening `index.html` via `file://` will not work. ES modules and the service wor
 
 Push to a repository, then Settings → Pages → deploy from branch `main`, folder `/`. Paths are relative, so the app works under `/<repo>/`. Serve it with https if a phone should use Bluetooth; an `http://192.168…` address is not a secure context.
 
-On every release, bump `APP_VERSION` in `js/version.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.15`, derived from that constant. Decimal feet show three places, including trailing zeros (`4.100 ft`), the same way the S50 screen does. Feet-and-inches and metric lengths are unchanged. DXF coordinates stay at full precision.
+On every release, bump `APP_VERSION` in `js/version.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.16`, derived from that constant. Decimal feet show three places, including trailing zeros (`4.100 ft`), the same way the S50 screen does. Feet-and-inches and metric lengths are unchanged. DXF coordinates stay at full precision.
 
 ## Releases
 
