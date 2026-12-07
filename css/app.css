@@ -50,4 +50,13 @@ textarea.log{width:100%;min-height:12rem}
 @media print{.avoid-break{break-inside:avoid}.report h2{break-after:avoid}table{page-break-inside:auto}tr{break-inside:avoid}}
 .bar nav{overflow-x:auto;scrollbar-width:none;min-width:0}.bar nav::-webkit-scrollbar{display:none}.bar nav a{white-space:nowrap}
 .ver{margin:0;padding:.15rem .75rem .35rem;font-size:.8rem;color:var(--mut);background:var(--card);border-bottom:1px solid var(--line)}
+.live-status{font-weight:700;margin:.2rem 0 .4rem}
+.live-hero{font-size:clamp(3.4rem,22vw,6.5rem);font-weight:800;text-align:center;letter-spacing:-.04em;line-height:.95;margin:.4rem 0 .15rem;border-radius:var(--r);padding:.15rem}
+.live-hero.flash{animation:liveflash .5s ease}
+@keyframes liveflash{0%{background:var(--acc);color:var(--accfg)}100%{background:transparent;color:var(--fg)}}
+.live-ago{text-align:center;color:var(--mut);margin:0 0 .6rem}
+.live-dock{position:sticky;bottom:0;z-index:4;display:flex;gap:.5rem;padding:.55rem 0 calc(.55rem + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--bg) 30%)}
+.live-dock button{flex:1;min-height:64px;font-size:1.15rem}
+.live-row{align-items:stretch}
+.live-row .when{font-size:.8rem;color:var(--mut)}
 @media (max-width:520px){.brand{display:none}.bar nav{margin-right:auto}.bar nav a{padding:.6rem .35rem;font-size:.95rem}}
