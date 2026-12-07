@@ -52,7 +52,7 @@ test('volume step 2 is progress and keeps side 1', () => {
   assert.match(formatLiveReading(decoded, 'ft').line, /^Volume 2\/3: /);
 });
 
-test('volume final is one volume: 3450 counts, 3.450 m³, about 121.84 ft³, three sides', () => {
+test('volume final is one volume: 3450 counts, 3.450 m³, 121.836 ft³, three sides', () => {
   const decoded = crcOk(bytes(VOLF));
   assert.equal(decoded.flags, 0x80);
   assert.equal(decoded.final, true);
@@ -75,7 +75,7 @@ test('volume final is one volume: 3450 counts, 3.450 m³, about 121.84 ft³, thr
   assert.equal(row.side3, decoded.side3);
   const line = formatLiveReading(row, 'ft').line;
   assert.equal(line, `${formatVolume(row.value, 'ft')} (${formatLength(row.side1, 'ft')} × ${formatLength(row.side2, 'ft')} × ${formatLength(row.side3, 'ft')})`);
-  assert.match(line, /121\.84 ft³/);
+  assert.match(line, /121\.836 ft³/);
 });
 
 test('pythagoras step 1 is progress: 14310 counts, about 4.695 ft, not saved', () => {

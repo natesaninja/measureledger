@@ -20,15 +20,17 @@ const app = $('#app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const UNITS = [['ftin', 'ft-in'], ['ft', 'dec ft'], ['in', 'in'], ['m', 'm'], ['cm', 'cm'], ['mm', 'mm']];
 const unit = () => db.settings.unit;
-const fmt = m => (m.value == null ? '—' : formatValue(m, unit()));
-const fl = v => formatLength(v, unit(), { denom: db.settings.denom });
+const ftDigits = () => db.settings.ftDigits ?? 3;
+const disp = () => ({ denom: db.settings.denom, ftDigits: ftDigits() });
+const fmt = m => (m.value == null ? '—' : formatValue(m, unit(), disp()));
+const fl = v => formatLength(v, unit(), disp());
 const now = () => new Date().toISOString();
 const proj = id => db.projects.find(p => p.id === id);
 const measOf = pid => db.measurements.filter(m => m.projectId === pid);
 const media = (() => { try { return globalThis.indexedDB ? openMedia() : memoryMedia(); } catch { return memoryMedia(); } })();
 const ctx = {
   get db() { return db; }, media, persist: () => persist(), toast: m => toast(m), modal: (...a) => modal(...a), confirmBox: (...a) => confirmBox(...a), esc: s => esc(s),
-  fl: v => fl(v), fmt: m => fmt(m), unit: () => unit(), fmtArea: v => formatArea(v, unit()), fmtVol: v => formatVolume(v, unit()),
+  fl: v => fl(v), fmt: m => fmt(m), unit: () => unit(), fmtArea: v => formatArea(v, unit(), disp()), fmtVol: v => formatVolume(v, unit(), disp()),
   download: (...a) => download(...a), downloadBlob: (n, b) => downloadBlob(n, b), log: (...a) => log(db, ...a), render: () => render(), proj: id => proj(id), measOf: id => measOf(id), touch: id => touch(id),
 };
 
@@ -196,7 +198,7 @@ function formTab(p, body) {
     log(db, 'update', 'project', p.id, `Form "${f.label}" = ${raw || '(reading)'}`, p.id); persist(); render();
   });
 }
-function formVal(f) { if (f.value == null) return '—'; if (typeof f.value === 'string' || f.kind === 'text') return String(f.value); if (f.kind === 'number') return String(+(+f.value).toFixed(2)); return formatValue({ kind: f.kind, value: f.value }, unit()); }
+function formVal(f) { if (f.value == null) return '—'; if (typeof f.value === 'string' || f.kind === 'text') return String(f.value); if (f.kind === 'number') return String(+(+f.value).toFixed(2)); return formatValue({ kind: f.kind, value: f.value }, unit(), disp()); }
 function seedFormLabels(p) {
   const have = new Set(measOf(p.id).map(m => m.label.trim().toLowerCase()));
   for (const fd of FORMS[p.template].fields) if (fd.from && !have.has(fd.from[0].toLowerCase())) db.measurements.push(newMeasurement({ projectId: p.id, label: fd.from[0], value: null, source: 'template' }));
@@ -207,7 +209,7 @@ async function projectMenu(p) {
    <button value="plan">Room plan / floor plan</button><button value="share">Share / save project file (.json)</button>
    <button value="rename">Rename / edit</button><button value="arch">${p.archived ? 'Unarchive' : 'Archive'}</button><button value="del" class="danger">Delete project</button></div>`, []);
   if (!r) return; const a = r.action;
-  if (a === 'csv') { download(`${slug(p.name)}_${stamp()}.csv`, toCSV(measOf(p.id), unit()), 'text/csv;charset=utf-8'); log(db, 'export', 'project', p.id, 'Exported CSV', p.id); persist(); }
+  if (a === 'csv') { download(`${slug(p.name)}_${stamp()}.csv`, toCSV(measOf(p.id), unit(), true, ftDigits()), 'text/csv;charset=utf-8'); log(db, 'export', 'project', p.id, 'Exported CSV', p.id); persist(); }
   if (a === 'report') location.hash = `#/report/${p.id}`;
   if (a === 'reportd') location.hash = `#/report/${p.id}/detailed`;
   if (a === 'plan') location.hash = `#/plan/${p.id}`;
@@ -232,7 +234,7 @@ async function exportXLSX(p) {
   const [{ buildXLSX }, { floorData }] = await Promise.all([import('./xlsx.js'), import('./sketch.js')]);
   const ms = measOf(p.id); const dual = ['m', 'cm', 'mm'].includes(unit()) ? 'ftin' : 'm';
   const sheets = [{ name: 'Measurements', rows: [['Group', 'Label', 'Value', `Value (${dual})`, 'Canonical (m / m² / m³ / °)', 'Kind', 'Mode', 'Reference', 'Tags', 'Notes', 'Measured at', 'Source'],
-    ...ms.map(m => [m.group, m.label, m.value == null ? '' : formatValue(m, unit()), m.value == null ? '' : formatValue(m, dual), m.value ?? '', m.kind, m.mode, m.reference, (m.tags || []).join('; '), m.notes, m.measuredAt.replace('T', ' ').slice(0, 19), m.source])] }];
+    ...ms.map(m => [m.group, m.label, m.value == null ? '' : formatValue(m, unit(), disp()), m.value == null ? '' : formatValue(m, dual, disp()), m.value ?? '', m.kind, m.mode, m.reference, (m.tags || []).join('; '), m.notes, m.measuredAt.replace('T', ' ').slice(0, 19), m.source])] }];
   const { rooms, solved } = floorData(ctx, p.id, null);
   if (rooms.length) {
     sheets.push({ name: 'Rooms', rows: [['Floor', 'Room', 'Floor area m²', 'Perimeter m', 'Height m', 'Gross wall m²', 'Openings m²', 'Net wall m²', 'Volume m³', 'Closure gap m'], ...rooms.map((r, i) => { const s = solved[i]; return [r.floor, r.name, +s.area.toFixed(4), +s.perimeter.toFixed(4), r.height, +s.grossWall.toFixed(4), +s.openingArea.toFixed(4), +s.netWall.toFixed(4), +s.volume.toFixed(4), +s.closure.toFixed(4)]; })] });
@@ -278,7 +280,7 @@ async function editMeasurement(mid, pid) {
     const v = form.elements.value, k = form.elements.kind, pv = $('#pv', form);
     const upd = () => {
       const x = readValue(v.value, k.value);
-      pv.textContent = v.value.trim() ? (x ? `= ${formatValue({ kind: k.value, value: x.meters }, unit())}` : '⚠ cannot parse') : '';
+      pv.textContent = v.value.trim() ? (x ? `= ${formatValue({ kind: k.value, value: x.meters }, unit(), disp())}` : '⚠ cannot parse') : '';
       pv.className = x ? 'ok' : 'bad';
       const box = form.querySelector('#sanity');
       const ws = k.value === 'length' && x && !m?.checked ? checkPlausible(x.meters) : [];
@@ -382,11 +384,11 @@ const CALCS = [
     (v, n, f) => { const du = unit() === 'ftin' ? 'ft' : unit(); const rows = f.get('depths').split('\n').map(l => l.trim()).filter(Boolean).map(l => (/[,;\t]/.test(l) ? l.split(/\s*[,;\t]\s*/) : l.split(/\s+/)).filter(Boolean).map(t => parseLength(t, du)?.meters));
       if (!rows.length) return ''; if (rows.some(r => r.some(x => x == null))) return '<span class="bad">Cannot parse a depth</span>';
       const sw = n.swell || 0; const ar = f.get('area') ? parseArea(f.get('area'), du) : null;
-      try { if (rows.length >= 2 && v.dx && v.dy) { const g = calc.earthworksGrid(rows, v.dx, v.dy); return `${formatVolume(g.volume, unit())} bank · ${formatVolume(g.volume * (1 + sw / 100), unit())} loose (+${sw}%)<br>${g.cells} cells · area ${formatArea(g.area, unit())} · avg depth ${fl(g.avgDepth)}${['ftin', 'ft', 'in'].includes(unit()) ? ` · ${(g.volume / 0.764554858).toFixed(2)} yd³` : ''}`; }
-        if (ar) { const a = calc.earthworksAvg(ar.value, rows.flat(), sw); return `${formatVolume(a.volume, unit())} bank · ${formatVolume(a.loose, unit())} loose · avg depth ${fl(a.avgDepth)}${['ftin', 'ft', 'in'].includes(unit()) ? ` · ${(a.loose / 0.764554858).toFixed(2)} yd³ loose` : ''}`; }
+      try { if (rows.length >= 2 && v.dx && v.dy) { const g = calc.earthworksGrid(rows, v.dx, v.dy); return `${formatVolume(g.volume, unit(), disp())} bank · ${formatVolume(g.volume * (1 + sw / 100), unit(), disp())} loose (+${sw}%)<br>${g.cells} cells · area ${formatArea(g.area, unit(), disp())} · avg depth ${fl(g.avgDepth)}${['ftin', 'ft', 'in'].includes(unit()) ? ` · ${(g.volume / 0.764554858).toFixed(2)} yd³` : ''}`; }
+        if (ar) { const a = calc.earthworksAvg(ar.value, rows.flat(), sw); return `${formatVolume(a.volume, unit(), disp())} bank · ${formatVolume(a.loose, unit(), disp())} loose · avg depth ${fl(a.avgDepth)}${['ftin', 'ft', 'in'].includes(unit()) ? ` · ${(a.loose / 0.764554858).toFixed(2)} yd³ loose` : ''}`; }
         return '<span class="s">Enter grid spacing X/Y (≥2 rows) or an area.</span>'; } catch (e) { return `<span class="bad">${esc(e.message)}</span>`; } }],
-  ['area', 'Area (L × W)', () => lenInput('l', 'Length') + lenInput('w', 'Width'), v => v.l && v.w && `${formatArea(calc.area(v.l, v.w), unit())}`],
-  ['vol', 'Volume (L × W × H)', () => lenInput('l', 'Length') + lenInput('w', 'Width') + lenInput('h', 'Height'), v => v.l && v.w && v.h && formatVolume(calc.volume(v.l, v.w, v.h), unit())],
+  ['area', 'Area (L × W)', () => lenInput('l', 'Length') + lenInput('w', 'Width'), v => v.l && v.w && `${formatArea(calc.area(v.l, v.w), unit(), disp())}`],
+  ['vol', 'Volume (L × W × H)', () => lenInput('l', 'Length') + lenInput('w', 'Width') + lenInput('h', 'Height'), v => v.l && v.w && v.h && formatVolume(calc.volume(v.l, v.w, v.h), unit(), disp())],
   ['pyth', 'Pythagorean / diagonal', () => lenInput('a', 'Side A') + lenInput('b', 'Side B'), v => v.a && v.b && `Diagonal ${fl(calc.hypot(v.a, v.b))}`],
   ['sq', 'Squareness check', () => lenInput('l', 'Length') + lenInput('w', 'Width') + lenInput('d1', 'Diagonal 1') + lenInput('d2', 'Diagonal 2 (optional)') + `<div><label>Tolerance</label><input name="tol" data-len value="1/8&quot;"></div>`,
     v => { if (!v.l || !v.w) return ''; const ideal = fl(calc.hypot(v.l, v.w)); if (!v.d1) return `Ideal diagonal ${ideal}`; const s = calc.squareness(v.l, v.w, v.d1, v.d2 ?? null, v.tol ?? 0.003175); return `<span class="${s.square ? 'ok' : 'bad'}">${s.square ? '✔ Square' : '✘ Out of square'}</span> · ideal ${ideal} · Δ ${fl(s.diff)}`; }],
@@ -436,11 +438,11 @@ function viewCompare(q) {
     return;
   }
   const rows = compareByLabel(db.measurements, label, db.projects);
-  const d = (x, k) => (x == null ? '' : `<span class="${x > 0 ? 'ok' : x < 0 ? 'bad' : ''}">${x > 0 ? '+' : ''}${esc(k === 'length' ? fl(x) : formatValue({ kind: k, value: x }, unit()))}</span>`);
+  const d = (x, k) => (x == null ? '' : `<span class="${x > 0 ? 'ok' : x < 0 ? 'bad' : ''}">${x > 0 ? '+' : ''}${esc(k === 'length' ? fl(x) : formatValue({ kind: k, value: x }, unit(), disp()))}</span>`);
   const vals = rows.map(r => r.value); const mn = Math.min(...vals), mx = Math.max(...vals);
   app.innerHTML = `<a href="#/compare">← All labels</a><h1>${esc(label)}</h1>
-   ${rows.length ? `<p class="s">${rows.length} reading(s) · range ${esc(formatValue({ kind: rows[0].kind, value: mn }, unit()))} – ${esc(formatValue({ kind: rows[0].kind, value: mx }, unit()))} · spread ${esc(formatValue({ kind: rows[0].kind, value: mx - mn }, unit()))}</p>
-   <table><tr><th>Date</th><th>Project</th><th>Group</th><th>Value</th><th>Δ prev</th><th>Δ first</th></tr>${rows.map(r => `<tr><td>${r.measuredAt.slice(0, 10)}</td><td><a href="#/p/${r.projectId}">${esc(r.project)}</a></td><td>${esc(r.group)}</td><td><b>${esc(formatValue({ kind: r.kind, value: r.value }, unit()))}</b></td><td>${d(r.dPrev, r.kind)}</td><td>${d(r.dFirst, r.kind)}</td></tr>`).join('')}</table>` : '<p class="empty">No readings with that label.</p>'}`;
+   ${rows.length ? `<p class="s">${rows.length} reading(s) · range ${esc(formatValue({ kind: rows[0].kind, value: mn }, unit(), disp()))} – ${esc(formatValue({ kind: rows[0].kind, value: mx }, unit(), disp()))} · spread ${esc(formatValue({ kind: rows[0].kind, value: mx - mn }, unit(), disp()))}</p>
+   <table><tr><th>Date</th><th>Project</th><th>Group</th><th>Value</th><th>Δ prev</th><th>Δ first</th></tr>${rows.map(r => `<tr><td>${r.measuredAt.slice(0, 10)}</td><td><a href="#/p/${r.projectId}">${esc(r.project)}</a></td><td>${esc(r.group)}</td><td><b>${esc(formatValue({ kind: r.kind, value: r.value }, unit(), disp()))}</b></td><td>${d(r.dPrev, r.kind)}</td><td>${d(r.dFirst, r.kind)}</td></tr>`).join('')}</table>` : '<p class="empty">No readings with that label.</p>'}`;
 }
 
 function bleHelp(avail) {
@@ -487,10 +489,10 @@ function viewLive() {
   const latest = liveHist.readings[0];
   const link = meter.state();
   const status = statusLabel(link);
-  const shown = liveProgress ? formatLiveReading(liveProgress, unit(), db.settings.denom) : latest ? formatLiveReading(latest, unit(), db.settings.denom) : { hero: '—', detail: '', line: '—' };
+  const shown = liveProgress ? formatLiveReading(liveProgress, unit(), db.settings.denom, ftDigits()) : latest ? formatLiveReading(latest, unit(), db.settings.denom, ftDigits()) : { hero: '—', detail: '', line: '—' };
   const hero = shown.hero;
   const rows = liveHist.readings.map(r => {
-    const line = formatLiveReading(r, unit(), db.settings.denom).line;
+    const line = formatLiveReading(r, unit(), db.settings.denom, ftDigits()).line;
     const note = readingWarnings(r).map(w => w.message).join(' ');
     const warn = note ? `<p class="warn-inline">${esc(note)} <button type="button" data-keep-live="${esc(r.id)}">Keep</button> <button type="button" data-reshoot-live="${esc(r.id)}">Reshoot</button></p>` : '';
     return `<li class="item live-row"><div class="main"><div class="t">${esc(line)}</div><div class="when">${esc(new Date(r.at).toLocaleString())}${r.deviceName ? ` · ${esc(r.deviceName)}` : ''}</div>${warn}</div><button class="chip fix" data-save="${esc(r.id)}">Save</button></li>`;
@@ -532,7 +534,7 @@ async function saveLiveRow(id) {
   const r = liveHist.readings.find(x => x.id === id); if (!r) return;
   const projects = db.projects.filter(p => !p.archived);
   const warns = readingWarnings(r);
-  const res = await modal('Save reading', `<p>${esc(formatLiveReading(r, unit(), db.settings.denom).line)} · ${esc(new Date(r.at).toLocaleString())}</p>
+  const res = await modal('Save reading', `<p>${esc(formatLiveReading(r, unit(), db.settings.denom, ftDigits()).line)} · ${esc(new Date(r.at).toLocaleString())}</p>
     ${warns.length ? `<p class="warn-inline">${esc(warns.map(w => w.message).join(' '))}</p>` : ''}
     <label>Project</label><select name="pid"><option value="">New project…</option>${projects.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
     <label>New project name</label><input name="pname" placeholder="Bathroom">
@@ -554,7 +556,7 @@ async function saveLiveRow(id) {
     r.perimeter != null ? `perimeter ${r.perimeter} m` : '',
     r.hyp != null ? `hyp ${r.hyp} m` : '', r.leg != null ? `leg ${r.leg} m` : '',
   ].filter(Boolean).join('; ');
-  const line = formatLiveReading(r, unit(), db.settings.denom).line;
+  const line = formatLiveReading(r, unit(), db.settings.denom, ftDigits()).line;
   const n = newMeasurement({ projectId: pid, label, value: r.value, kind, unit: measUnit, original: line, source: 'ble', mode, notes, measuredAt: r.at, device: { model: 'S50', name: r.deviceName, id: r.deviceId, raw: r.hex } });
   if (warns.length || r.checked) n.checked = true;
   r.checked = !!n.checked; saveLive(liveHist);
@@ -571,7 +573,7 @@ function feedCapture(row) {
     if (!areaHit) return 'idle';
     if (areaHit.action === 'duplicate') {
       capturePending = row;
-      toast(`Same reading again (${formatLiveReading(row, unit(), db.settings.denom).line}). Tap Use it if you meant this step.`);
+      toast(`Same reading again (${formatLiveReading(row, unit(), db.settings.denom, ftDigits()).line}). Tap Use it if you meant this step.`);
       return 'duplicate';
     }
     capture = noteCross(areaHit.session, row);
@@ -623,14 +625,14 @@ function lenBoth(m) {
   return `${main} · ${formatLength(m, 'ftin', { denom: db.settings.denom })}`;
 }
 function areaBoth(m) {
-  const main = formatArea(m, unit());
+  const main = formatArea(m, unit(), disp());
   if (unit() === 'ftin' || unit() === 'ft') return main;
-  return `${main} · ${formatArea(m, 'ftin')}`;
+  return `${main} · ${formatArea(m, 'ftin', disp())}`;
 }
 function volBoth(m) {
-  const main = formatVolume(m, unit());
+  const main = formatVolume(m, unit(), disp());
   if (unit() === 'ftin' || unit() === 'ft') return main;
-  return `${main} · ${formatVolume(m, 'ftin')}`;
+  return `${main} · ${formatVolume(m, 'ftin', disp())}`;
 }
 function viewCapture(qs) {
   const q = new URLSearchParams(qs || '');
@@ -678,11 +680,11 @@ function captureRun() {
   const hero = cur?.value != null ? fl(cur.value) : (s.status === 'review' ? 'Done' : '—');
   const math = roomMath(s);
   const rows = s.steps.map((st, i) => `<li><button type="button" class="cap-step${i === s.index ? ' on' : ''}" data-step="${i}"><span>${esc(st.label)}</span><b>${st.value != null ? esc(fl(st.value)) : (st.skipped ? 'skipped' : '—')}</b></button></li>`).join('');
-  const dup = capturePending ? `<div class="card banner warn">Same reading again (${esc(formatLiveReading(capturePending, unit(), db.settings.denom).line)}). <button type="button" id="bUseDup">Use it</button></div>` : '';
+  const dup = capturePending ? `<div class="card banner warn">Same reading again (${esc(formatLiveReading(capturePending, unit(), db.settings.denom, ftDigits()).line)}). <button type="button" id="bUseDup">Use it</button></div>` : '';
   const choice = s.choice;
   const jump = choice ? checkReshoot(choice.previous, choice.next) : null;
   const choiceHtml = choice ? `<p class="warn-inline">${esc(jump?.message || 'Pick a shot')} <button type="button" id="pickPrev">${esc(fl(choice.previous))}</button> <button type="button" id="pickNext">${esc(fl(choice.next))}</button></p>` : '';
-  const warns = roomWarnings(s, { unit: unit(), denom: db.settings.denom });
+  const warns = roomWarnings(s, { unit: unit(), denom: db.settings.denom, ftDigits: ftDigits() });
   const warnHtml = warns.map((w, i) => `<p class="warn-inline">${esc(w.message)} <button type="button" data-keep="${i}">Keep</button> <button type="button" data-reshoot="${i}">Reshoot</button></p>`).join('');
   const square = !math?.square ? '' : math.square.square
     ? `<p class="s">Square. Diagonal matches ${esc(lenBoth(math.square.ideal))}.</p>`
@@ -896,7 +898,7 @@ function refreshLab() {
   if (lastLabReading?.decoded?.value != null && $('#bLive')) {
     $('#bLive').hidden = false;
     const d = lastLabReading.decoded;
-    const shown = formatLiveReading(d, unit(), db.settings.denom).line;
+    const shown = formatLiveReading(d, unit(), db.settings.denom, ftDigits()).line;
     const check = d.checksum ? (d.checksumOk ? '' : ' · checksum mismatch') : '';
     $('#bLiveText').textContent = `${shown}${check}`;
   }
@@ -930,7 +932,8 @@ function viewSettings() {
   app.innerHTML = `<h1>Settings & data</h1><p class="s">${esc(appVersionLabel())}</p>
   <div class="card"><label>Theme</label><select id="theme">${[['dark', 'Dark'], ['light', 'Light'], ['contrast', 'High contrast (outdoor)']].map(([v, l]) => `<option value="${v}" ${v === s.theme ? 'selected' : ''}>${l}</option>`).join('')}</select>
    <label>Display units</label><select id="unit">${UNITS.map(([v, l]) => `<option value="${v}" ${v === s.unit ? 'selected' : ''}>${l}</option>`).join('')}</select>
-   <label>Fraction precision (ft-in)</label><select id="denom">${[2, 4, 8, 16, 32].map(d => `<option ${d === s.denom ? 'selected' : ''}>${d}</option>`).join('')}</select></div>
+   <label>Fraction precision (ft-in)</label><select id="denom">${[2, 4, 8, 16, 32].map(d => `<option ${d === s.denom ? 'selected' : ''}>${d}</option>`).join('')}</select>
+   <label>Decimal feet</label><select id="ftDigits">${[1, 2, 3, 4].map(d => `<option value="${d}" ${d === (s.ftDigits ?? 3) ? 'selected' : ''}>${d} places</option>`).join('')}</select></div>
   <h2>Backup</h2><div class="card row"><button id="bk" class="primary">Export full backup (.json)</button><label class="btn" style="margin:0;color:var(--fg)">Restore / import file…<input type="file" id="rs" accept=".json,application/json" hidden></label></div>
   <p class="s">Restore accepts a full backup (replaces all data, after confirm) or a shared project file (added as a new project). Data lives only in this browser (${(bytes / 1024).toFixed(1)} KB) — export backups regularly.</p>
   <p class="s">Last backup: ${s.lastBackupAt ? new Date(s.lastBackupAt).toLocaleString() : 'never'} · backups include photos and voice notes.</p>
@@ -942,6 +945,7 @@ function viewSettings() {
   $('#theme').onchange = e => setS('theme', e.target.value);
   $('#unit').onchange = e => setS('unit', e.target.value);
   $('#denom').onchange = e => setS('denom', +e.target.value);
+  $('#ftDigits').onchange = e => setS('ftDigits', +e.target.value);
   $('#bk').onclick = async () => {
     let med = []; try { med = await exportMedia(media); } catch (e) { console.error(e); toast('Media export failed — data only'); }
     db.settings.lastBackupAt = now(); persist();

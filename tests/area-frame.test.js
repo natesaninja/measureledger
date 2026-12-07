@@ -63,8 +63,8 @@ test('area frame B is the final result: 3.009 m², sides, and perimeter, one his
   assert.equal(row.perimeter, decoded.perimeter);
   const line = formatLiveReading(row, 'ft').line;
   assert.equal(line, `${formatArea(row.value, 'ft')} (${formatLength(row.side1, 'ft')} × ${formatLength(row.side2, 'ft')}, perimeter ${formatLength(row.perimeter, 'ft')})`);
-  assert.match(line, /32\.39 ft²/);
-  assert.match(line, /perimeter 22\.81 ft/);
+  assert.match(line, /32\.389 ft²/);
+  assert.match(line, /perimeter 22\.808 ft/);
 });
 
 test('a long frame split across two notifications reassembles once', () => {

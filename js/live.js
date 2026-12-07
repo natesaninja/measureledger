@@ -52,9 +52,10 @@ export function readingFromDecoded(decoded, meta = {}) {
 }
 
 /** One line for Live and the lab. Area, volume, and Pythagoras are each a single result. */
-export function formatLiveReading(row, unit = 'ftin', denom = 16) {
+export function formatLiveReading(row, unit = 'ftin', denom = 16, ftDigits = 3) {
   if (!row || row.value == null) return { hero: '—', detail: '', line: '—' };
-  const len = v => formatLength(v, unit, { denom });
+  const len = v => formatLength(v, unit, { denom, ftDigits });
+  const opts = { ftDigits };
   if (row.progress && row.step && row.steps) {
     const name = row.modeName === 'volume' ? 'Volume' : 'Pythagoras';
     const line = `${name} ${row.step}/${row.steps}: ${len(row.distance ?? row.value)}`;
@@ -66,7 +67,7 @@ export function formatLiveReading(row, unit = 'ftin', denom = 16) {
     return { hero, detail: row.modeName, line };
   }
   if (row.kind === 'area') {
-    const area = formatArea(row.value, unit);
+    const area = formatArea(row.value, unit, opts);
     const bits = [];
     if (row.side1 != null && row.side2 != null) bits.push(`${len(row.side1)} × ${len(row.side2)}`);
     if (row.perimeter != null) bits.push(`perimeter ${len(row.perimeter)}`);
@@ -74,7 +75,7 @@ export function formatLiveReading(row, unit = 'ftin', denom = 16) {
     return { hero: area, detail, line: detail ? `${area} (${detail})` : area };
   }
   if (row.kind === 'volume') {
-    const vol = formatVolume(row.value, unit);
+    const vol = formatVolume(row.value, unit, opts);
     const sides = [row.side1, row.side2, row.side3].filter(v => v != null).map(len);
     const detail = sides.join(' × ');
     return { hero: vol, detail, line: detail ? `${vol} (${detail})` : vol };

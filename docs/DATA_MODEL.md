@@ -10,7 +10,7 @@ Structured data lives in one JSON document in `localStorage["measureledger.v1"]`
 ## Root
 ```json
 { "schemaVersion": 3, "projects": [], "measurements": [], "audit": [], "rooms": [], "calcs": [],
-  "settings": { "unit": "ftin", "theme": "dark", "denom": 16, "lastBackupAt": null } }
+  "settings": { "unit": "ftin", "theme": "dark", "denom": 16, "ftDigits": 3, "lastBackupAt": null } }
 ```
 
 ## Project
