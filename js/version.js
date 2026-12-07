@@ -1,5 +1,5 @@
 /** Single source for the app version. The service worker cache name is derived from this. */
-export const APP_VERSION = '0.2.11';
+export const APP_VERSION = '0.2.12';
 export const CACHE_NAME = `measureledger-v${APP_VERSION}`;
 export const appVersionLabel = (version = APP_VERSION) => `MeasureLedger v${version}`;
 
