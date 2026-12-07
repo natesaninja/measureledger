@@ -1,0 +1,15 @@
+# Categories for automatically generated GitHub Release notes.
+# Labels are matched in order. "*" is the catch-all for everything else.
+changelog:
+  categories:
+    - title: Features
+      labels:
+        - enhancement
+        - feature
+    - title: Fixes
+      labels:
+        - bug
+        - fix
+    - title: Other
+      labels:
+        - "*"
