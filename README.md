@@ -63,7 +63,7 @@ The Bluetooth screen when the API is missing. Bluefy on iOS, or Chrome or Edge o
 
 **Live and guided room capture** (`#/live`, `#/capture`)
 
-- Live shows the S50 connection and the latest shot. Measure a room walks a template one step at a time. A rectangle asks for length, width, height, and a diagonal, plus optional door and window sizes. A custom list uses names you type.
+- Live shows the S50 connection and the latest shot. The Bluetooth lab, Live, and room capture share one connection, so opening Live after connecting still says Connected to S50_…. Measure a room walks a template one step at a time. A rectangle asks for length, width, height, and a diagonal, plus optional door and window sizes. A custom list uses names you type.
 - Each `APP:DIST` reading fills the current step and moves on. Redo, Skip, Back, and tapping a step are there. A repeat of the same reading within a second is treated as a double press.
 - The rectangle reports floor area, perimeter, wall area, volume, and squareness against √(L²+W²). The diagonal warns when it is off by more than 1/2 inch. Results use the app's unit setting (ft-in by default).
 - Saving writes readings and a room plan into the open project. An unfinished room stays in local storage across a reload.
@@ -119,7 +119,7 @@ Opening `index.html` via `file://` will not work. ES modules and the service wor
 
 Push to a repository, then Settings → Pages → deploy from branch `main`, folder `/`. Paths are relative, so the app works under `/<repo>/`. Serve it with https if a phone should use Bluetooth; an `http://192.168…` address is not a secure context.
 
-On every release, bump `CACHE` in `sw.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.8`, derived from `APP_VERSION` in `js/version.js`.
+On every release, bump `CACHE` in `sw.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.9`, derived from `APP_VERSION` in `js/version.js`.
 
 ## Tech stack
 

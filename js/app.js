@@ -5,8 +5,9 @@ import { newRoom } from './sketch-geom.js';
 import { load, save, log, backup, filterMeasurements, compareByLabel, comparableLabels, backupDue } from './store.js';
 import { openMedia, memoryMedia, exportMedia, importMedia } from './media.js';
 import { FORMS, fillForm } from './forms.js';
-import { anchorDownloadWorks, bleAvailability, bleErrorRecord, bleLogDocument, bleSupported, copyLogText, explainBleError, formatLogLines, S50_FIND_TIPS, scan, shareLogText } from './ble.js';
+import { anchorDownloadWorks, bleAvailability, bleLogDocument, bleSupported, copyLogText, explainBleError, formatLogLines, S50_FIND_TIPS, scan, shareLogText } from './ble.js';
 import { agoText, clearLive, loadLive, pushReading, readingFromDecoded, saveLive } from './live.js';
+import { createS50Link, routeMeterReading, statusLabel } from './s50-link.js';
 import { applyReading, backStep, gotoStep, loadCapture, measurementDrafts, planFromCapture, redoLast, roomMath, saveCapture, skipStep, startSession } from './room-capture.js';
 import { APP_VERSION, appVersionLabel, updateHint } from './version.js';
 import { toCSV, parseImport } from './csv.js';
@@ -438,45 +439,52 @@ let liveHist = loadLive();
 let capture = loadCapture();
 let capturePending = null;
 let captureFlash = false;
-let liveSess = null;
-let livePhase = 'disconnected';
-let liveName = '';
-let liveErr = '';
 let liveFlash = false;
 let liveAgoTimer = 0;
+const bleLog = [];
+let lastLabReading = null;
+let labCompact = true;
+const meter = createS50Link({
+  scan: (onEvent, mode) => scan(onEvent, undefined, mode),
+  explain: e => explainBleError(e, e?.step || 'requestDevice'),
+});
 
 function onLiveHash() {
   if ((location.hash || '#/') !== '#/live') { clearInterval(liveAgoTimer); liveAgoTimer = 0; }
 }
 window.addEventListener('hashchange', onLiveHash);
 
-function paintLive() {
+function paintOpenScreen() {
   const h = location.hash || '#/';
-  if (h.startsWith('#/capture')) viewCapture(h.split('?')[1] || '');
-  else if (h.split('?')[0] === '#/live') viewLive();
+  if (h.startsWith('#/capture')) {
+    if (capture) captureRun();
+    else if (!$('#cStart')) viewCapture(h.split('?')[1] || '');
+  } else if (h.split('?')[0] === '#/live') viewLive();
+  else if (h.split('?')[0] === '#/ble') refreshLab();
 }
 
 function viewLive() {
   const latest = liveHist.readings[0];
-  const status = livePhase === 'connected' ? `Connected to ${liveName || 'meter'}` : livePhase === 'connecting' ? 'Connecting…' : 'Disconnected';
+  const link = meter.state();
+  const status = statusLabel(link);
   const hero = latest ? fl(latest.value) : '—';
   const rows = liveHist.readings.map(r => `<li class="item live-row"><div class="main"><div class="t">${esc(fl(r.value))}</div><div class="when">${esc(new Date(r.at).toLocaleString())}${r.deviceName ? ` · ${esc(r.deviceName)}` : ''}${r.checksumOk ? '' : ' · checksum'}</div></div><button class="chip fix" data-save="${esc(r.id)}">Save</button></li>`).join('');
-  const connectLabel = livePhase === 'connecting' ? 'Connecting…' : livePhase === 'connected' ? 'Disconnect' : (liveName ? 'Reconnect' : 'Connect');
+  const connectLabel = link.phase === 'connecting' ? 'Connecting…' : link.phase === 'connected' ? 'Disconnect' : (link.name ? 'Reconnect' : 'Connect');
   const roomBtn = capture ? `Resume ${capture.roomName}` : 'Measure a room';
   app.innerHTML = `${capture ? `<p class="card banner info">Room in progress: ${esc(capture.roomName)}. <a href="#/capture">Resume</a></p>` : ''}
    <p class="live-status" id="liveStatus">${esc(status)}</p>
-   ${liveErr ? `<p class="s bad">${esc(liveErr)}</p>` : ''}
+   ${link.error ? `<p class="s bad">${esc(link.error)}</p>` : ''}
    <div class="live-hero${liveFlash ? ' flash' : ''}" id="liveHero">${esc(hero)}</div>
    <p class="live-ago" id="liveAgo">${latest ? esc(agoText(latest.at)) : 'Press measure on the meter'}</p>
-   <div class="live-dock"><button class="primary" id="bLiveGo" ${livePhase === 'connecting' ? 'disabled' : ''}>${esc(connectLabel)}</button>${livePhase === 'disconnected' && liveErr ? '<button id="bLiveAll">Show all devices</button>' : ''}</div>
+   <div class="live-dock"><button class="primary" id="bLiveGo" ${link.phase === 'connecting' ? 'disabled' : ''}>${esc(connectLabel)}</button>${link.phase === 'disconnected' && link.error ? '<button id="bLiveAll">Show all devices</button>' : ''}</div>
    <button id="bRoom" style="width:100%;min-height:56px;margin-bottom:.6rem">${esc(roomBtn)}</button>
    <h2>Recent</h2>
    ${rows ? `<ul class="list">${rows}</ul>` : '<p class="empty">No readings yet.</p>'}
    ${rows ? '<button class="danger" id="bLiveClear">Clear history</button>' : ''}`;
   liveFlash = false;
-  $('#bLiveGo').onclick = () => { if (livePhase === 'connected') disconnectLive(); else connectLive('s50'); };
+  $('#bLiveGo').onclick = () => { if (meter.state().phase === 'connected') meter.disconnect(); else meter.connect('s50'); };
   $('#bRoom').onclick = () => { location.hash = '#/capture'; };
-  $('#bLiveAll')?.addEventListener('click', () => connectLive('all'));
+  $('#bLiveAll')?.addEventListener('click', () => meter.connect('all'));
   app.querySelectorAll('[data-save]').forEach(b => b.onclick = () => saveLiveRow(b.dataset.save));
   $('#bLiveClear')?.addEventListener('click', async () => {
     if (await confirmBox('Clear the recent S50 readings on this phone?', 'Clear history')) {
@@ -491,49 +499,6 @@ function viewLive() {
   }, 1000);
 }
 
-let liveGen = 0;
-async function connectLive(mode) {
-  const mine = ++liveGen;
-  livePhase = 'connecting'; liveErr = ''; paintLive();
-  try { liveSess?.disconnect(); } catch { /* already gone */ }
-  liveSess = null;
-  let picked = false;
-  const onEvent = e => {
-    if (mine !== liveGen) return;
-    if (e.t === 'device') { picked = true; liveName = e.name || liveName; }
-    if (e.t === 'disconnected') { livePhase = 'disconnected'; liveErr = ''; paintLive(); }
-    if (e.t === 'notify' && e.decoded && !e.decoded.unknown && e.decoded.value != null) {
-      const row = readingFromDecoded(e.decoded, { hex: e.hex || '', deviceName: e.name || liveName, deviceId: e.id || liveSess?.device?.id || '' });
-      if (row) {
-        liveHist = pushReading(liveHist, row); saveLive(liveHist);
-        const fed = feedCapture(row);
-        if (fed !== 'filled') liveFlash = true;
-        paintLive();
-      }
-    }
-  };
-  try {
-    liveSess = await scan(onEvent, undefined, mode);
-    livePhase = 'connected';
-    liveName = liveSess.device?.name || liveName || 'meter';
-    liveErr = '';
-  } catch (e) {
-    liveSess = null;
-    const info = explainBleError(e, e.step || 'requestDevice');
-    if (mode === 's50' && !picked && (info.code === 'cancelled' || e.code === 2)) {
-      livePhase = 'disconnected';
-      liveErr = 'No S50 in the short list. Show all devices to pick it by hand.';
-    } else {
-      livePhase = 'disconnected';
-      liveErr = info.message;
-    }
-  }
-  paintLive();
-}
-function disconnectLive() {
-  try { liveSess?.disconnect(); } catch { /* gone */ }
-  liveSess = null; livePhase = 'disconnected'; liveErr = ''; paintLive();
-}
 async function saveLiveRow(id) {
   const r = liveHist.readings.find(x => x.id === id); if (!r) return;
   const projects = db.projects.filter(p => !p.archived);
@@ -634,7 +599,8 @@ function captureRun() {
   if (!capture) return captureSetup();
   const s = capture;
   const cur = s.steps[s.index];
-  const status = livePhase === 'connected' ? `Connected to ${liveName || 'meter'}` : livePhase === 'connecting' ? 'Connecting…' : 'Disconnected';
+  const link = meter.state();
+  const status = statusLabel(link);
   const hero = cur?.value != null ? fl(cur.value) : (s.status === 'review' ? 'Done' : '—');
   const math = roomMath(s);
   const rows = s.steps.map((st, i) => `<li><button type="button" class="cap-step${i === s.index ? ' on' : ''}" data-step="${i}"><span>${esc(st.label)}</span><b>${st.value != null ? esc(fl(st.value)) : (st.skipped ? 'skipped' : '—')}</b></button></li>`).join('');
@@ -649,19 +615,20 @@ function captureRun() {
     ${math.volume != null ? `<tr><td>Volume</td><td><b>${esc(volBoth(math.volume))}</b></td></tr>` : ''}
     </table>${square}</div>` : '';
   app.innerHTML = `<p class="live-status">${esc(status)}</p>
-   ${liveErr ? `<p class="s bad">${esc(liveErr)}</p>` : ''}
+   ${link.error ? `<p class="s bad">${esc(link.error)}</p>` : ''}
    ${dup}
    <h1 class="cap-prompt${captureFlash ? ' flash' : ''}">${esc(s.status === 'review' ? `${s.roomName} complete` : (cur?.prompt || 'Measure'))}</h1>
    <div class="live-hero${captureFlash ? ' flash' : ''}">${esc(hero)}</div>
    <p class="live-ago">Step ${s.index + 1} of ${s.steps.length} · ${esc(s.roomName)}</p>
-   ${livePhase !== 'connected' ? `<div class="live-dock"><button class="primary" id="bCapGo" ${livePhase === 'connecting' ? 'disabled' : ''}>${livePhase === 'connecting' ? 'Connecting…' : (liveName ? 'Reconnect' : 'Connect')}</button>${livePhase === 'disconnected' && liveErr ? '<button id="bCapAll">Show all devices</button>' : ''}</div>` : `<p class="s">Press measure on the meter. The shot fills this step.</p>`}
+   ${link.phase === 'connected' ? `<p class="s">Press measure on the meter. The shot fills this step.</p><button id="bCapStop" style="width:100%;min-height:56px">Disconnect</button>` : `<div class="live-dock"><button class="primary" id="bCapGo" ${link.phase === 'connecting' ? 'disabled' : ''}>${link.phase === 'connecting' ? 'Connecting…' : (link.name ? 'Reconnect' : 'Connect')}</button>${link.phase === 'disconnected' && link.error ? '<button id="bCapAll">Show all devices</button>' : ''}</div>`}
    <div class="cap-actions"><button type="button" id="cBack">Back</button><button type="button" id="cRedo">Redo</button><button type="button" id="cSkip">Skip</button></div>
    <ul class="list">${rows}</ul>
    ${results}
    <div class="row"><button class="primary" id="cSave">Save to project</button><button id="cReset">Start over</button></div>`;
   captureFlash = false;
-  $('#bCapGo')?.addEventListener('click', () => connectLive('s50'));
-  $('#bCapAll')?.addEventListener('click', () => connectLive('all'));
+  $('#bCapGo')?.addEventListener('click', () => meter.connect('s50'));
+  $('#bCapAll')?.addEventListener('click', () => meter.connect('all'));
+  $('#bCapStop')?.addEventListener('click', () => meter.disconnect());
   $('#cBack').onclick = () => { capture = backStep(capture); saveCapture(capture); captureRun(); };
   $('#cRedo').onclick = () => { capture = redoLast(capture); capturePending = null; saveCapture(capture); captureRun(); };
   $('#cSkip').onclick = () => { capture = skipStep(capture); saveCapture(capture); captureRun(); };
@@ -704,7 +671,7 @@ async function saveRoomCapture() {
       existing.value = d.value; existing.label = d.label; existing.group = d.group; existing.mode = d.mode; existing.updatedAt = now();
       if (d.measuredAt) existing.measuredAt = d.measuredAt;
     } else {
-      const n = newMeasurement({ projectId: pid, label: d.label, value: d.value, kind: 'length', unit: 'm', original: d.counts != null ? `${d.counts} × 0.1 mm` : fl(d.value), source: 'ble', mode: d.mode, group: d.group, tags: ['room'], measuredAt: d.measuredAt || now(), device: { model: 'S50', name: liveName, id: liveSess?.device?.id || '' } });
+      const n = newMeasurement({ projectId: pid, label: d.label, value: d.value, kind: 'length', unit: 'm', original: d.counts != null ? `${d.counts} × 0.1 mm` : fl(d.value), source: 'ble', mode: d.mode, group: d.group, tags: ['room'], measuredAt: d.measuredAt || now(), device: { model: 'S50', name: meter.state().name, id: meter.state().id } });
       db.measurements.push(n);
       if (step) step.measId = n.id;
       log(db, 'create', 'measurement', n.id, `${capture.roomName} "${d.label}" ${fl(d.value)}`, pid);
@@ -742,11 +709,12 @@ async function saveRoomCapture() {
 function viewBLE() {
   const avail = bleAvailability();
   if (!avail.supported) { app.innerHTML = `<p class="s">${esc(appVersionLabel())}</p><h1>Bluetooth</h1>${bleHelp(avail)}`; return; }
-  const logs = [];
+  const link = meter.state();
   app.innerHTML = `<p class="s">${esc(appVersionLabel())}</p><h1>Bluetooth lab</h1>
-   <div class="card"><p>The Mileseey S50 is a serial Bluetooth meter. It advertises as S50_…, notifies measurements on FFF1, and a read of FFF2 returns the firmware version. The other service, F000FFC0, is Texas Instruments firmware update and is never written. This page does not send a start command on its own.</p>
+   <p class="live-status" id="bStatus">${esc(statusLabel(link))}</p>
+   <div class="card"><p>The Mileseey S50 is a serial Bluetooth meter. It advertises as S50_…, notifies measurements on FFF1, and a read of FFF2 returns the firmware version. The other service, F000FFC0, is Texas Instruments firmware update and is never written. This page does not send a start command on its own. The same connection is what Live and Measure a room use.</p>
    <ol>${S50_FIND_TIPS.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
-   <p class="s">Stay connected and press the measure button on the meter. A decoded reading can be saved into a project. Unknown frames stay in the log. <a href="#/">Enter readings by hand</a> anytime.</p></div>
+   <p class="s">Press the measure button on the meter. A decoded reading can be saved into a project. Unknown frames stay in the log. <a href="#/live">Live</a> shows the same connection. <a href="#/">Enter readings by hand</a> anytime.</p></div>
    <div id="bBanner" class="card banner" hidden role="alert"></div>
    <div id="bLive" class="card" hidden>
     <p class="s">Latest decoded FFF1 reading</p>
@@ -755,78 +723,41 @@ function viewBLE() {
     <label>Label</label><input id="bLabel" value="S50">
     <button class="primary" id="bKeep">Save to project</button>
    </div>
-   <div class="row"><button class="primary" id="bFind">Find my S50…</button><button id="bAll">Show all devices…</button><button id="bStop" disabled>Disconnect</button></div>
-   <div class="row"><button id="bCopy">Copy log</button><button id="bShare">Share log</button><button id="bSave">Download log</button><button class="chip" id="bCompact" aria-pressed="true">Compact</button></div>
+   <div class="row"><button class="primary" id="bFind" ${link.phase === 'connecting' ? 'disabled' : ''}>Find my S50…</button><button id="bAll" ${link.phase === 'connecting' ? 'disabled' : ''}>Show all devices…</button><button id="bStop" ${link.phase === 'connected' ? '' : 'disabled'}>Disconnect</button></div>
+   <div class="row"><button id="bCopy">Copy log</button><button id="bShare">Share log</button><button id="bSave">Download log</button><button class="chip" id="bCompact" aria-pressed="${labCompact ? 'true' : 'false'}">${labCompact ? 'Compact' : 'Full'}</button></div>
    <pre id="bLog" class="log" aria-live="polite"></pre>
    <textarea id="bDump" class="log" readonly hidden aria-label="Bluetooth log"></textarea>`;
-  let sess = null; let attempt = 0; let compact = true; const pre = $('#bLog');
-  const renderLog = () => { pre.textContent = formatLogLines(logs, { compact }); pre.scrollTop = pre.scrollHeight; };
   const revealLog = message => {
-    const ta = $('#bDump'); ta.hidden = false; ta.value = bleLogDocument(logs); ta.focus(); ta.select(); toast(message);
-  };
-  const L = e => {
-    logs.push({ at: now(), ...e });
-    renderLog();
-    if (e.t === 'disconnected') { $('#bStop').disabled = true; showBleBanner(e.msg, 'warn'); }
-    else if (e.t === 'notice') showBleBanner(e.msg, 'info');
-    else if (e.t === 'error') showBleBanner(e.msg, 'error');
-    else if (e.t === 'notify' && e.decoded?.value != null) {
-      lastReading = e;
-      $('#bLive').hidden = false;
-      const shown = e.decoded.kind === 'length' ? formatLength(e.decoded.value, unit(), { denom: db.settings.denom }) : e.decoded.text;
-      const check = e.decoded.checksum ? (e.decoded.checksumOk ? '' : ' · checksum mismatch') : '';
-      $('#bLiveText').textContent = `${shown}${check}`;
-    }
-  };
-  let lastReading = null;
-  const start = mode => async () => {
-    const mine = ++attempt; const btns = [$('#bFind'), $('#bAll')];
-    btns.forEach(b => { if (b) b.disabled = true; });
-    showBleBanner('', 'info');
-    const log = e => { if (mine === attempt) L(e); };
-    try { sess?.disconnect(); } catch { /* already gone */ }
-    try {
-      sess = await scan(log, undefined, mode);
-      $('#bStop').disabled = false;
-      const name = sess.device?.name || 'the device';
-      const prior = $('#bBanner').hidden ? '' : $('#bBanner').textContent;
-      showBleBanner([`Connected to ${name}. Press measure on the meter. FFF1 notifications are logged below.`, prior].filter(Boolean).join('\n'), 'info');
-    } catch (e) {
-      if (!e.bleLogged) L(bleErrorRecord(e, e.step || 'scan', sess?.device));
-      $('#bStop').disabled = true;
-    } finally { btns.forEach(b => { if (b) b.disabled = false; }); }
+    const ta = $('#bDump'); ta.hidden = false; ta.value = bleLogDocument(bleLog); ta.focus(); ta.select(); toast(message);
   };
   $('#bKeep').onclick = () => {
     const pid = $('#bProj').value;
     if (!pid) { toast('Create a project first.'); return; }
-    const d = lastReading?.decoded;
+    const d = lastLabReading?.decoded;
     if (!d) { toast('No decoded reading yet. Press measure on the meter.'); return; }
-    const n = newMeasurement({ projectId: pid, label: $('#bLabel').value.trim() || 'S50', value: d.value, kind: d.kind, unit: d.kind === 'length' ? 'm' : d.unit, original: d.text, source: 'ble', mode: d.kind === 'length' ? 'distance' : d.kind, device: { model: 'S50', name: sess?.device?.name || '', id: sess?.device?.id || '', raw: lastReading.hex } });
+    const n = newMeasurement({ projectId: pid, label: $('#bLabel').value.trim() || 'S50', value: d.value, kind: d.kind, unit: d.kind === 'length' ? 'm' : d.unit, original: d.text, source: 'ble', mode: d.kind === 'length' ? 'distance' : d.kind, device: { model: 'S50', name: meter.state().name, id: meter.state().id, raw: lastLabReading.hex } });
     db.measurements.push(n);
     log(db, 'create', 'measurement', n.id, `S50 "${n.label}" ${d.text}`, pid);
     touch(pid); persist(); toast('Saved to project');
   };
-  $('#bFind').onclick = start('s50');
-  $('#bAll').onclick = start('all');
-  $('#bStop').onclick = () => {
-    try { sess?.disconnect(); } catch (e) { L(bleErrorRecord(e, 'gatt.disconnect', sess?.device)); return; }
-    $('#bStop').disabled = true; showBleBanner('Disconnected.', 'info');
-  };
+  $('#bFind').onclick = () => meter.connect('s50');
+  $('#bAll').onclick = () => meter.connect('all');
+  $('#bStop').onclick = () => meter.disconnect();
   $('#bCompact').onclick = () => {
-    compact = !compact;
-    $('#bCompact').setAttribute('aria-pressed', compact ? 'true' : 'false');
-    $('#bCompact').textContent = compact ? 'Compact' : 'Full';
-    renderLog();
+    labCompact = !labCompact;
+    $('#bCompact').setAttribute('aria-pressed', labCompact ? 'true' : 'false');
+    $('#bCompact').textContent = labCompact ? 'Compact' : 'Full';
+    refreshLab();
   };
   const logName = () => `ble-log_${stamp()}`;
   $('#bCopy').onclick = async () => {
-    const text = bleLogDocument(logs);
+    const text = bleLogDocument(bleLog);
     const res = await copyLogText(text);
     if (res.ok) toast('Log copied.');
     else revealLog("Couldn't copy. The log is in the box below — select it and copy.");
   };
   $('#bShare').onclick = async () => {
-    const text = bleLogDocument(logs);
+    const text = bleLogDocument(bleLog);
     const res = await shareLogText(text, `${logName()}.txt`);
     if (res.ok) toast(res.via === 'file' ? 'Share sheet opened with a .txt file.' : 'Share sheet opened with the log text.');
     else if (res.error === 'cancelled') toast('Share cancelled.');
@@ -834,7 +765,7 @@ function viewBLE() {
     else revealLog("Couldn't share. The log is in the box below — select it and copy.");
   };
   $('#bSave').onclick = () => {
-    const text = bleLogDocument(logs);
+    const text = bleLogDocument(bleLog);
     if (!anchorDownloadWorks(navigator.userAgent || '')) {
       revealLog("This browser doesn't save downloads. The log is selected below — use Copy or Share.");
       return;
@@ -842,6 +773,40 @@ function viewBLE() {
     download(`${logName()}.json`, text, 'application/json');
     toast('Download started. If no file appears, use Copy or Share.');
   };
+  refreshLab();
+}
+function refreshLab() {
+  const pre = $('#bLog'); if (!pre) return;
+  const link = meter.state();
+  const status = $('#bStatus'); if (status) status.textContent = statusLabel(link);
+  const stop = $('#bStop'); if (stop) stop.disabled = link.phase !== 'connected';
+  const find = $('#bFind'); if (find) find.disabled = link.phase === 'connecting';
+  const all = $('#bAll'); if (all) all.disabled = link.phase === 'connecting';
+  pre.textContent = formatLogLines(bleLog, { compact: labCompact });
+  pre.scrollTop = pre.scrollHeight;
+  if (lastLabReading?.decoded?.value != null && $('#bLive')) {
+    $('#bLive').hidden = false;
+    const d = lastLabReading.decoded;
+    const shown = d.kind === 'length' ? formatLength(d.value, unit(), { denom: db.settings.denom }) : d.text;
+    const check = d.checksum ? (d.checksumOk ? '' : ' · checksum mismatch') : '';
+    $('#bLiveText').textContent = `${shown}${check}`;
+  }
+  if (link.phase === 'connected') showBleBanner(`Connected to ${link.name || 'the meter'}. Press measure. Opening Live keeps this connection.`, 'info');
+  else if (link.error) showBleBanner(link.error, 'warn');
+  else if (link.phase === 'disconnected') showBleBanner('', 'info');
+}
+function handleMeterEvent(e) {
+  if (e.t !== 'state') {
+    bleLog.push({ at: now(), ...e });
+    if (bleLog.length > 800) bleLog.splice(0, bleLog.length - 800);
+  }
+  if (e.t === 'notify' && e.decoded && !e.decoded.unknown && e.decoded.value != null) {
+    lastLabReading = e;
+    const row = readingFromDecoded(e.decoded, { hex: e.hex || '', deviceName: e.name || meter.state().name, deviceId: e.id || meter.state().id });
+    const routed = routeMeterReading(row, { captureActive: !!capture, history: liveHist, push: pushReading, onCapture: feedCapture });
+    if (routed.dest === 'history') { liveHist = routed.history; saveLive(liveHist); liveFlash = true; }
+  }
+  paintOpenScreen();
 }
 
 // ---------- Settings / data ----------
@@ -891,6 +856,7 @@ function viewAudit() {
 }
 
 // ---------- boot ----------
+meter.subscribe(handleMeterEvent);
 $('#unitBtn').onclick = () => { const i = UNITS.findIndex(u => u[0] === unit()); db.settings.unit = UNITS[(i + 1) % UNITS.length][0]; persist(); render(); };
 window.addEventListener('storage', e => { if (e.key === 'measureledger.v1') { db = load(); render(); } });
 render();
