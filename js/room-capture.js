@@ -54,6 +54,18 @@ export function startSession(opts = {}) {
   };
 }
 
+function fillStep(s, reading, now) {
+  const next = { ...s, value: reading.value, at: reading.at || new Date(now).toISOString(), counts: reading.counts ?? null, skipped: false };
+  if (Array.isArray(reading.shots) && reading.shots.length > 1) {
+    next.shots = reading.shots;
+    next.spread = reading.spread ?? null;
+  } else {
+    delete next.shots;
+    delete next.spread;
+  }
+  return next;
+}
+
 function sameReading(session, reading) {
   if (session.lastCounts != null && reading?.counts != null) return session.lastCounts === reading.counts;
   return session.lastValue != null && reading?.value != null && Math.abs(session.lastValue - reading.value) < 1e-6;
@@ -68,14 +80,12 @@ export function applyReading(session, reading, now = Date.now(), { force = false
   if (session.status === 'review') return { action: 'idle', session };
   const index = session.index;
   if (index < 0 || index >= session.steps.length) return { action: 'idle', session };
-  const steps = session.steps.map((s, i) => i === index ? {
-    ...s, value: reading.value, at: reading.at || new Date(now).toISOString(), counts: reading.counts ?? null, skipped: false,
-  } : s);
+  const steps = session.steps.map((s, i) => i === index ? fillStep(s, reading, now) : s);
   const last = index >= steps.length - 1;
   return {
     action: 'filled',
     session: {
-      ...session, steps, index: last ? index : index + 1, status: last ? 'review' : 'active', lastFilled: index,
+      ...session, steps, group: null, index: last ? index : index + 1, status: last ? 'review' : 'active', lastFilled: index,
       lastAt: now, lastValue: reading.value, lastCounts: reading.counts ?? null,
     },
   };
@@ -107,7 +117,7 @@ export function applyAreaFrame(session, frame, now = Date.now(), { force = false
   return {
     action: 'filled',
     session: {
-      ...session, steps, index, status: last ? 'review' : 'active', lastFilled: widthIdx,
+      ...session, steps, group: null, index, status: last ? 'review' : 'active', lastFilled: widthIdx,
       lastAt: now, lastValue: frame.side2, lastCounts: frame.side2Counts ?? null,
     },
   };
@@ -121,26 +131,26 @@ export function redoLast(session) {
     session.steps.forEach((s, k) => { if (s.value != null) i = k; });
   }
   if (i < 0) return { ...session, status: 'active' };
-  const steps = session.steps.map((s, k) => k === i ? { ...s, value: null, at: null, counts: null, skipped: false } : s);
-  return { ...session, steps, index: i, status: 'active', lastAt: 0, lastValue: null, lastCounts: null };
+  const steps = session.steps.map((s, k) => k === i ? { ...s, value: null, at: null, counts: null, skipped: false, shots: null, spread: null } : s);
+  return { ...session, steps, index: i, status: 'active', lastAt: 0, lastValue: null, lastCounts: null, group: null };
 }
 
 export function skipStep(session) {
   if (!session) return session;
   const steps = session.steps.map((s, i) => i === session.index ? { ...s, skipped: true } : s);
-  if (session.index >= steps.length - 1) return { ...session, steps, status: 'review' };
-  return { ...session, steps, index: session.index + 1, status: 'active' };
+  if (session.index >= steps.length - 1) return { ...session, steps, status: 'review', group: null };
+  return { ...session, steps, index: session.index + 1, status: 'active', group: null };
 }
 
 export function backStep(session) {
   if (!session) return session;
-  return { ...session, index: Math.max(0, session.index - 1), status: 'active' };
+  return { ...session, index: Math.max(0, session.index - 1), status: 'active', group: null };
 }
 
 export function gotoStep(session, index) {
   if (!session) return session;
   const i = Math.max(0, Math.min(session.steps.length - 1, index));
-  return { ...session, index: i, status: 'active' };
+  return { ...session, index: i, status: 'active', group: null };
 }
 
 function groupedOpenings(steps) {
@@ -213,17 +223,21 @@ export function planFromCapture(session) {
 }
 
 export function measurementDrafts(session) {
-  return (session?.steps || []).filter(s => s.value != null).map(s => ({
-    measId: s.measId || null, label: s.label, value: s.value, kind: 'length', unit: 'm',
-    group: session.roomName || '', source: 'ble', mode: s.role === 'diagonal' ? 'pythagorean' : 'distance',
-    tags: ['room'], notes: '', measuredAt: s.at || null, counts: s.counts ?? null, role: s.role, key: s.key,
-  }));
+  return (session?.steps || []).filter(s => s.value != null).map(s => {
+    const draft = {
+      measId: s.measId || null, label: s.label, value: s.value, kind: 'length', unit: 'm',
+      group: session.roomName || '', source: 'ble', mode: s.role === 'diagonal' ? 'pythagorean' : 'distance',
+      tags: ['room'], notes: '', measuredAt: s.at || null, counts: s.counts ?? null, role: s.role, key: s.key,
+    };
+    if (s.shots?.length > 1) { draft.shots = s.shots; draft.spread = s.spread ?? null; }
+    return draft;
+  });
 }
 
 export function snapshot(session) {
   if (!session) return null;
-  const { id, roomName, template, projectId, doors, windows, opposite, steps, index, status, savedRoomId, calcId, lastAt, lastValue, lastCounts, lastFilled, choice, cross, checked } = session;
-  return { id, roomName, template, projectId, doors, windows, opposite: !!opposite, steps, index, status, savedRoomId, calcId, lastFilled: lastFilled ?? null, lastAt: lastAt || 0, lastValue: lastValue ?? null, lastCounts: lastCounts ?? null, choice: choice || null, cross: cross || null, checked: !!checked };
+  const { id, roomName, template, projectId, doors, windows, opposite, steps, index, status, savedRoomId, calcId, lastAt, lastValue, lastCounts, lastFilled, choice, cross, checked, group } = session;
+  return { id, roomName, template, projectId, doors, windows, opposite: !!opposite, steps, index, status, savedRoomId, calcId, lastFilled: lastFilled ?? null, lastAt: lastAt || 0, lastValue: lastValue ?? null, lastCounts: lastCounts ?? null, choice: choice || null, cross: cross || null, checked: !!checked, group: group?.shots?.length ? group : null };
 }
 
 export function loadCapture(storage = globalThis.localStorage) {

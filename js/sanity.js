@@ -91,7 +91,7 @@ export function checkReshoot(previous, next) {
 
 /**
  * Outlier against the last 3 shots of one target. Returns nothing unless the caller
- * says the user is in a same-spot or repeat flow. The app has no such control, so it never asks.
+ * says the user is in a same-spot or repeat flow. Live repeat mode passes sameSpot.
  */
 export function checkOutlier(value, recent, { sameSpot = false } = {}) {
   if (!sameSpot || value == null || !Number.isFinite(value)) return null;
