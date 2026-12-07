@@ -91,9 +91,9 @@ Nathan's meter is not a Smart Life device. Smart Life refuses to pair with it. A
 
 After connect the lab subscribes to FFF1, reads FFF2, and logs every notification as hex and ASCII. A frame that contains a number and a unit (plain ASCII, or the `00 FF 01 44 … 17` layout published for the UNI-T LM60BS, which uses the same service shape) becomes a live reading that can be saved into a project. Anything else stays in the log only.
 
-No start command is documented for this S50. The closest public laser on FFF0/FFF1/FFF2 sends a reading when the physical measure button is pressed and does not document a write that starts one. **Send start command** is on the page and, until a capture shows real bytes, writes nothing and says so in the log. It will never write the OAD service.
+Pressing measure on the meter sends one 20-byte `APP:DIST` frame on FFF1. No start command is required, and nothing is written to FFF2. The distance is a little-endian count at bytes 10–13. `S50_DIST_SCALE_M` is `0.0001` (0.1 mm per count) until Nathan confirms it against the display. Bytes 18–19 are CRC-16/XMODEM of bytes 0–17, stored little-endian. A bad checksum is logged and the reading is still shown. The TI OAD service is never written.
 
-A normal session is: meter on, Find my S50 (or Show all devices), stay connected, press measure once, then copy or share the log. Bluefy ignores the download link. Compact view collapses the long service list.
+A normal session is: meter on, Find my S50 (or Show all devices), stay connected, press measure once, save the reading, then copy or share the log. Bluefy ignores the download link. Compact view collapses the long service list.
 
 `requestDevice()` has to run in the same tap that the user made. The lab calls it directly. Waiting on a dynamic `import()` first is what made Chrome reject the chooser with a user-gesture error.
 
@@ -112,7 +112,7 @@ Opening `index.html` via `file://` will not work. ES modules and the service wor
 
 Push to a repository, then Settings → Pages → deploy from branch `main`, folder `/`. Paths are relative, so the app works under `/<repo>/`. Serve it with https if a phone should use Bluetooth; an `http://192.168…` address is not a secure context.
 
-On every release, bump `CACHE` in `sw.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.4`.
+On every release, bump `CACHE` in `sw.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.5`.
 
 ## Tech stack
 
@@ -155,7 +155,7 @@ Everything typed into the app stays in this browser. Export a backup from **More
 
 ## Limits
 
-- A decoded FFF1 reading can be saved. Frames without a number and a unit stay in the log. No FFF2 start command is documented, so the start button writes nothing until one is known. The TI OAD firmware service is never written.
+- A decoded `APP:DIST` reading can be saved. The scale constant is `S50_DIST_SCALE_M` (currently 0.1 mm per count). Other `APP:*` frames stay in the log. The TI OAD firmware service is never written.
 - No background capture. The page has to stay open.
 - One Bluetooth connection at a time.
 - Single device, plus backup files. There is no account sync.

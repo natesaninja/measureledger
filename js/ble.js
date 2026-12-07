@@ -397,7 +397,8 @@ export async function scan(log = () => {}, env = currentBleEnv(), mode = 'all') 
             const dv = e.target.value;
             const decoded = decodeS50Payload(dv);
             const hit = adapters.map(a => a.match?.(dev) && a.decode(s.uuid, c.uuid, dv)).find(Boolean);
-            log({ t: 'notify', step: 'characteristicvaluechanged', service: s.uuid, uuid: c.uuid, hex: toHex(dv), ascii: asciiOf(dv), guesses: guessDecodes(dv), decoded: decoded || hit || null, name: deviceInfo.name, id: deviceInfo.id });
+            const unknown = decoded?.unknown ? `Unknown ${decoded.tag} frame` : undefined;
+            log({ t: 'notify', step: 'characteristicvaluechanged', service: s.uuid, uuid: c.uuid, hex: toHex(dv), ascii: asciiOf(dv), guesses: guessDecodes(dv), decoded: decoded || hit || null, msg: unknown, name: deviceInfo.name, id: deviceInfo.id });
           });
           log({ t: 'subscribed', step: 'startNotifications', uuid: c.uuid, name: deviceInfo.name, id: deviceInfo.id });
         } catch (e) {
@@ -409,7 +410,7 @@ export async function scan(log = () => {}, env = currentBleEnv(), mode = 'all') 
     }
   }
   if (sawTuya) log({ t: 'notice', msg: TUYA_NOTICE });
-  if (sawFff1) log({ t: 'notice', msg: 'FFF1 notifications are on. Press the measure button on the meter and leave this page open. No bytes are written to FFF2 unless you press Send start command, and that button sends nothing until a command is known. The TI OAD service is not touched.' });
+  if (sawFff1) log({ t: 'notice', msg: 'FFF1 notifications are on. Press the measure button on the meter and leave this page open. Nothing is written to FFF2. The TI OAD service is not touched.' });
   return { device: dev, disconnect: () => dev.gatt.disconnect(), fff2 };
 }
 
@@ -446,9 +447,50 @@ export function parseDistanceText(text) {
   return { value: spec[2](n), unit: spec[0].replace('³', '3').replace('²', '2'), kind: spec[1], text: `${n} ${last[2]}`, how: 'unit' };
 }
 
-/** Decode one FFF1 notification. Unknown frames return null; the raw hex and ASCII are still logged. */
+/** Metres per raw count. Nathan's five shots look like 0.1 mm (2.562 m … 2.920 m). Change this one constant if the display disagrees. */
+export const S50_DIST_SCALE_M = 1e-4;
+
+/** CRC-16/XMODEM: poly 0x1021, init 0, no reflection, xorout 0. The S50 stores it little-endian. */
+export function crc16Xmodem(bytes, start = 0, end = bytes.length) {
+  let crc = 0;
+  for (let i = start; i < end; i++) {
+    crc ^= bytes[i] << 8;
+    for (let b = 0; b < 8; b++) crc = ((crc & 0x8000) ? ((crc << 1) ^ 0x1021) : (crc << 1)) & 0xffff;
+  }
+  return crc;
+}
+
+function appTag(bytes) {
+  if (bytes.length < 8 || bytes[0] !== 0x41 || bytes[1] !== 0x50 || bytes[2] !== 0x50 || bytes[3] !== 0x3a) return '';
+  let tag = 'APP:';
+  for (let i = 4; i < bytes.length && bytes[i] >= 0x20 && bytes[i] < 0x7f; i++) {
+    tag += String.fromCharCode(bytes[i]);
+    if (tag.length >= 16) break;
+  }
+  return tag;
+}
+
+/** Decode one FFF1 notification. A bad checksum does not drop the reading. Unknown frames return null, except other APP:* tags. */
 export function decodeS50Payload(dv) {
   const bytes = bytesOf(dv);
+  const tag = appTag(bytes);
+  if (tag === 'APP:DIST' && bytes.length >= 20) {
+    const counts = bytes[10] | (bytes[11] << 8) | (bytes[12] << 16) | (bytes[13] << 24);
+    const flags = bytes[16] | (bytes[17] << 8);
+    const stored = bytes[18] | (bytes[19] << 8);
+    const calc = crc16Xmodem(bytes, 0, 18);
+    const value = counts * S50_DIST_SCALE_M;
+    return {
+      value, unit: 'm', kind: 'length', counts, flags,
+      text: `${value.toFixed(4)} m`,
+      how: 'app-dist', tag,
+      checksum: 'CRC-16/XMODEM',
+      checksumOk: calc === stored,
+    };
+  }
+  if (tag.startsWith('APP:') && tag !== 'APP:DIST') {
+    return { unknown: true, tag, value: null, how: 'app-unknown' };
+  }
   if (bytes.length >= 6 && bytes[0] === 0x00 && bytes[1] === 0xff && bytes[2] === 0x01 && bytes[3] === 0x44) {
     let end = bytes.indexOf(0x17);
     if (end < 4) end = bytes.length;

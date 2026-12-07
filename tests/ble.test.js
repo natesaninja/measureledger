@@ -4,7 +4,7 @@ import {
   anchorDownloadWorks, bleAvailability, bleErrorFacts, bleErrorRecord, bleLogDocument, canonicalUuid,
   characteristicProps, compactLogEntry, copyLogText, decodeS50Payload, deviceRequestOptions, explainBleError,
   formatLogLines, isBluefy, isOadService, scan, serviceNote, shareLogText, S50_FIND_TIPS, S50_NAME_PREFIXES,
-  S50_TRANSPORTS, TUYA_COMPANY_ID, writeFff2,
+  S50_DIST_SCALE_M, S50_TRANSPORTS, TUYA_COMPANY_ID, writeFff2, crc16Xmodem,
 } from '../js/ble.js';
 
 const fail = (name, message) => Object.assign(new Error(message), { name });
@@ -276,6 +276,40 @@ test('S50 discovery uses only returned services, skips OAD, and does not write',
   assert.equal(decodeS50Payload(new DataView(new TextEncoder().encode('12.5m').buffer)).kind, 'length');
   assert.equal(explainBleError(2, 'getPrimaryService').code, 'gatt');
   assert.equal(explainBleError(2).code, 'cancelled');
+});
+
+test('APP:DIST frames from the S50', () => {
+  const hexes = [
+    '41 50 50 3a 44 49 53 54 08 00 14 64 00 00 00 00 80 00 8e 07',
+    '41 50 50 3a 44 49 53 54 08 00 2c 65 00 00 00 00 80 00 e9 e7',
+    '41 50 50 3a 44 49 53 54 08 00 3e 67 00 00 00 00 80 00 18 35',
+    '41 50 50 3a 44 49 53 54 08 00 fc 67 00 00 00 00 80 00 ef b1',
+    '41 50 50 3a 44 49 53 54 08 00 10 72 00 00 00 00 80 00 bd 9e',
+    '41 50 50 3a 44 49 53 54 08 00 a4 88 00 00 00 00 80 00 5b f6',
+  ];
+  const counts = [25620, 25900, 26430, 26620, 29200, 34980];
+  assert.equal(S50_DIST_SCALE_M, 1e-4);
+  hexes.forEach((hex, i) => {
+    const bytes = Uint8Array.from(hex.split(' ').map(h => parseInt(h, 16)));
+    const decoded = decodeS50Payload(new DataView(bytes.buffer));
+    assert.equal(decoded.tag, 'APP:DIST');
+    assert.equal(decoded.kind, 'length');
+    assert.equal(decoded.counts, counts[i]);
+    assert.equal(decoded.checksum, 'CRC-16/XMODEM');
+    assert.equal(decoded.checksumOk, true);
+    assert.ok(Math.abs(decoded.value - counts[i] * S50_DIST_SCALE_M) < 1e-12);
+    assert.equal(crc16Xmodem(bytes, 0, 18), bytes[18] | (bytes[19] << 8));
+  });
+  const bad = Uint8Array.from(hexes[0].split(' ').map(h => parseInt(h, 16)));
+  bad[18] ^= 0xff;
+  const still = decodeS50Payload(new DataView(bad.buffer));
+  assert.equal(still.checksumOk, false);
+  assert.equal(still.counts, 25620);
+  const other = Uint8Array.from([0x41, 0x50, 0x50, 0x3a, 0x41, 0x4e, 0x47, 0x4c, 0x00]);
+  const unknown = decodeS50Payload(new DataView(other.buffer));
+  assert.equal(unknown.unknown, true);
+  assert.equal(unknown.tag, 'APP:ANGL');
+  assert.equal(unknown.value, null);
 });
 
 test('log export: compact view, copy, share, and Bluefy downloads', async () => {

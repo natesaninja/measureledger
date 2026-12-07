@@ -4,7 +4,7 @@ import { newProject, newMeasurement, MODES, KINDS, migrate, validateBackup, uid,
 import { load, save, log, backup, filterMeasurements, compareByLabel, comparableLabels, backupDue } from './store.js';
 import { openMedia, memoryMedia, exportMedia, importMedia } from './media.js';
 import { FORMS, fillForm } from './forms.js';
-import { anchorDownloadWorks, bleAvailability, bleErrorRecord, bleLogDocument, bleSupported, copyLogText, formatLogLines, S50_FFF2_START, S50_FIND_TIPS, scan, shareLogText, writeFff2 } from './ble.js';
+import { anchorDownloadWorks, bleAvailability, bleErrorRecord, bleLogDocument, bleSupported, copyLogText, formatLogLines, S50_FIND_TIPS, scan, shareLogText } from './ble.js';
 import { toCSV, parseImport } from './csv.js';
 import { TEMPLATES } from './templates.js';
 
@@ -444,7 +444,7 @@ function viewBLE() {
     <label>Label</label><input id="bLabel" value="S50">
     <button class="primary" id="bKeep">Save to project</button>
    </div>
-   <div class="row"><button class="primary" id="bFind">Find my S50…</button><button id="bAll">Show all devices…</button><button id="bStop" disabled>Disconnect</button><button id="bStart">Send start command</button></div>
+   <div class="row"><button class="primary" id="bFind">Find my S50…</button><button id="bAll">Show all devices…</button><button id="bStop" disabled>Disconnect</button></div>
    <div class="row"><button id="bCopy">Copy log</button><button id="bShare">Share log</button><button id="bSave">Download log</button><button class="chip" id="bCompact" aria-pressed="true">Compact</button></div>
    <pre id="bLog" class="log" aria-live="polite"></pre>
    <textarea id="bDump" class="log" readonly hidden aria-label="Bluetooth log"></textarea>`;
@@ -462,7 +462,9 @@ function viewBLE() {
     else if (e.t === 'notify' && e.decoded?.value != null) {
       lastReading = e;
       $('#bLive').hidden = false;
-      $('#bLiveText').textContent = `${e.decoded.text} · ${e.decoded.kind}`;
+      const shown = e.decoded.kind === 'length' ? formatLength(e.decoded.value, unit(), { denom: db.settings.denom }) : e.decoded.text;
+      const check = e.decoded.checksum ? (e.decoded.checksumOk ? '' : ' · checksum mismatch') : '';
+      $('#bLiveText').textContent = `${shown}${check}`;
     }
   };
   let lastReading = null;
@@ -482,16 +484,6 @@ function viewBLE() {
       if (!e.bleLogged) L(bleErrorRecord(e, e.step || 'scan', sess?.device));
       $('#bStop').disabled = true;
     } finally { btns.forEach(b => { if (b) b.disabled = false; }); }
-  };
-  $('#bStart').onclick = async () => {
-    if (!sess?.fff2) { toast('Connect the meter first.'); return; }
-    try {
-      const res = await writeFff2(sess.fff2, S50_FFF2_START, L, { name: sess.device?.name || '', id: sess.device?.id || '' });
-      toast(res.sent ? `Sent start command to FFF2: ${res.hex}` : 'Nothing was written. No start command is documented. Press measure on the meter.');
-    } catch (e) {
-      L(bleErrorRecord(e, 'writeValue', { name: sess.device?.name || '', id: sess.device?.id || '' }));
-      toast('The start command was not sent.');
-    }
   };
   $('#bKeep').onclick = () => {
     const pid = $('#bProj').value;
