@@ -1,8 +1,8 @@
 # MeasureLedger
 
-Offline-first PWA for job-site measuring with a **Mileseey S50** laser distance meter. Smart Life can capture a distance; MeasureLedger keeps the job: projects, units, plans, photos, calculators, and reports. Readings can be typed, pasted, or imported from CSV with no Bluetooth at all.
+Offline-first PWA for job-site measuring with a **Mileseey S50** laser distance meter. The meter can send a reading over Bluetooth, and MeasureLedger keeps the job: projects, units, plans, photos, calculators, and reports. Readings can also be typed, pasted, or imported from CSV with no Bluetooth at all.
 
-The S50's own link is encrypted Smart Life / Tuya Bluetooth. On a browser that implements Web Bluetooth, a lab page can select the meter and log GATT traffic. It does not pair the laser, and it does not yet turn those frames into saved readings. iPhone and iPad browsers other than [Bluefy](https://apps.apple.com/us/app/bluefy-web-ble-browser/id1492822055) cannot open that link at all. Details below and in [docs/BLUETOOTH.md](docs/BLUETOOTH.md).
+The S50 connects over a plain Bluetooth serial service (`FFF0`), not Smart Life. On a browser with Web Bluetooth, the lab subscribes to measurement notifications and can save a decoded reading into a project. iPhone and iPad browsers other than [Bluefy](https://apps.apple.com/us/app/bluefy-web-ble-browser/id1492822055) cannot open that link at all. Details below and in [docs/BLUETOOTH.md](docs/BLUETOOTH.md).
 
 Vanilla JS, no framework, no build step.
 
@@ -73,24 +73,27 @@ The Bluetooth screen when the API is missing. Bluefy on iOS, or Chrome or Edge o
 | Firefox on desktop | Not possible. Same explanation | Works |
 | `file://`, or `http://` to a LAN address | Blocked. Web Bluetooth requires a secure context | The UI loads; Bluetooth stays disabled |
 
-Closing the device list, turning Bluetooth off, or dropping the GATT link each get their own message on the lab page. The meter accepts one connection, so Smart Life has to be closed first.
+Closing the device list, turning Bluetooth off, or dropping the GATT link each get their own message on the lab page. The meter accepts one connection.
 
 ## How the S50 connection works
 
-The S50 is not a serial laser. Public notes (ImageMeter's Smart Life write-up, Tuya's BLE porting guide, FCC ID 2AEOGS50) put it in Mileseey's encrypted Smart Life generation, with the D5T and D9 Pro. The first app that pairs it stores a six-character key on the laser. Later connections have to present that key. On some models in this generation the pairing cannot be undone, and Smart Life then refuses the meter. MeasureLedger therefore never sends a pairing write.
+Nathan's meter is not a Smart Life device. Smart Life refuses to pair with it. A Bluefy log from the unit named `S50_M54585` shows a plain serial layout on a Texas Instruments CC254x-style stack:
 
-Two public GATT layouts exist. Both service UUIDs are passed in `optionalServices`, because Web Bluetooth will not return a service it was not asked for. **Find my S50** narrows the chooser with separate filters (OR): service `a201`, service `fd50`, and name prefixes `Mileseey`, `S50`, and `MS`. Chrome and Edge also match Tuya's manufacturer id `0x07D0`. Bluefy does not apply `manufacturerData` filters, so that one is left off there. **Show all devices** is the wide list. In Bluefy the rows are often unnamed; compare the list with the meter off and on.
+| | |
+|---|---|
+| Name | `S50_` plus a serial, for example `S50_M54585` |
+| Service | `0000FFF0-0000-1000-8000-00805F9B34FB` |
+| FFF1 | notify. This is where a measurement should arrive. |
+| FFF2 | read, write, write without response. A read returns the firmware version, ASCII `V9.0.1` on this meter. |
+| Second service | `F000FFC0-0451-4000-B000-000000000000`, TI's over-the-air firmware update service (FFC1, FFC2). Never written, never subscribed. |
 
-| | Classic Tuya BLE | TuyaOS FD50 |
-|---|---|---|
-| Service | `0000a201-0000-1000-8000-00805f9b34fb` | `0000fd50-0000-1000-8000-00805f9b34fb` |
-| Notify | `00002b10-0000-1000-8000-00805f9b34fb` | `00000002-0000-1001-8001-00805f9b07d0` |
-| Write | `00002b11-0000-1000-8000-00805f9b34fb` | `00000001-0000-1001-8001-00805f9b07d0` |
-| Read | — | `00000003-0000-1001-8001-00805f9b07d0` |
+**Find my S50** matches service FFF0, or a name starting with `S50_`, `S50`, `Mileseey`, or `MS`. **Show all devices** is the wide list. Bluefy does not apply manufacturer-data filters.
 
-The FD50 characteristics use Tuya's base UUID (`…00805f9b07d0`), not the Bluetooth base (`…00805f9b34fb`). Which of the two an S50 actually exposes was not confirmed on hardware here. Older UART-style services are still requested so a different meter is not invisible, but they are not the S50 protocol.
+After connect the lab subscribes to FFF1, reads FFF2, and logs every notification as hex and ASCII. A frame that contains a number and a unit (plain ASCII, or the `00 FF 01 44 … 17` layout published for the UNI-T LM60BS, which uses the same service shape) becomes a live reading that can be saved into a project. Anything else stays in the log only.
 
-After connect, the lab reads what is readable and subscribes to notifications. It also asks for each service UUID on its own, because Bluefy's `getPrimaryServices()` with no argument can come back empty. Encrypted frames are logged as hex. `guessDecodes()` is only a hint for plaintext and is not treated as an S50 distance. A failure line in the log names the step (`requestDevice`, `gatt.connect`, `getPrimaryServices`, `getPrimaryService`, `getCharacteristics`, `readValue`, `startNotifications`) and the raw `name`, `message`, and `code`. Bluefy's cancelled chooser is the number `2`, not a `NotFoundError`. A normal session is: meter on, Smart Life closed, Find my S50, pick the device, take a shot, then copy, share, or download the log. Bluefy ignores the download link, so Copy and Share are the way off the phone. Compact view collapses the long service list so the log can be read on screen.
+No start command is documented for this S50. The closest public laser on FFF0/FFF1/FFF2 sends a reading when the physical measure button is pressed and does not document a write that starts one. **Send start command** is on the page and, until a capture shows real bytes, writes nothing and says so in the log. It will never write the OAD service.
+
+A normal session is: meter on, Find my S50 (or Show all devices), stay connected, press measure once, then copy or share the log. Bluefy ignores the download link. Compact view collapses the long service list.
 
 `requestDevice()` has to run in the same tap that the user made. The lab calls it directly. Waiting on a dynamic `import()` first is what made Chrome reject the chooser with a user-gesture error.
 
@@ -109,7 +112,7 @@ Opening `index.html` via `file://` will not work. ES modules and the service wor
 
 Push to a repository, then Settings → Pages → deploy from branch `main`, folder `/`. Paths are relative, so the app works under `/<repo>/`. Serve it with https if a phone should use Bluetooth; an `http://192.168…` address is not a secure context.
 
-On every release, bump `CACHE` in `sw.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.3`.
+On every release, bump `CACHE` in `sw.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.4`.
 
 ## Tech stack
 
@@ -152,7 +155,7 @@ Everything typed into the app stays in this browser. Export a backup from **More
 
 ## Limits
 
-- Live S50 distances are not saved. The frames are encrypted, and pairing the meter from here is intentionally not implemented.
+- A decoded FFF1 reading can be saved. Frames without a number and a unit stay in the log. No FFF2 start command is documented, so the start button writes nothing until one is known. The TI OAD firmware service is never written.
 - No background capture. The page has to stay open.
 - One Bluetooth connection at a time.
 - Single device, plus backup files. There is no account sync.

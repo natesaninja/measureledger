@@ -47,7 +47,7 @@ const SERVICE_NOTES = {
   '0000a201-0000-1000-8000-00805f9b34fb': 'Tuya BLE classic (Smart Life). Frames are encrypted.',
   '0000fd50-0000-1000-8000-00805f9b34fb': 'Tuya BLE FD50 (TuyaOS / Smart Life). Frames are encrypted.',
   '0000ffe0-0000-1000-8000-00805f9b34fb': 'Common serial bridge. Older meters use this; the S50 does not.',
-  '0000fff0-0000-1000-8000-00805f9b34fb': 'Vendor serial-style service.',
+  '0000fff0-0000-1000-8000-00805f9b34fb': 'S50 serial port. FFF1 notifies, FFF2 is version/write.',
   '0000ffb0-0000-1000-8000-00805f9b34fb': 'Vendor serial-style service.',
   '6e400001-b5a3-f393-e0a9-e50e24dcca9e': 'Nordic UART.',
   '0000180a-0000-1000-8000-00805f9b34fb': 'Device Information.',
@@ -57,18 +57,33 @@ const SERVICE_NOTES = {
 /** Bluetooth SIG company id for Tuya. Web Bluetooth's manufacturerData filter takes this number, not the on-air byte order. */
 export const TUYA_COMPANY_ID = 0x07d0;
 
-/** namePrefix is case-sensitive. Mileseey, S50, and MS are the prefixes to try; the other casings are the same prefixes. */
-export const S50_NAME_PREFIXES = ['Mileseey', 'MILESEEY', 'MiLESEEY', 'S50', 's50', 'MS'];
+/** Nathan's meter advertises as S50_M54585 and speaks this serial service, not Tuya. */
+export const S50_FFF0 = '0000fff0-0000-1000-8000-00805f9b34fb';
+export const S50_FFF1 = '0000fff1-0000-1000-8000-00805f9b34fb';
+export const S50_FFF2 = '0000fff2-0000-1000-8000-00805f9b34fb';
+/** Texas Instruments OAD (over-the-air download). Company id 0x0451. Writing here can brick the meter. */
+export const OAD_SERVICE = 'f000ffc0-0451-4000-b000-000000000000';
+
+/** namePrefix is case-sensitive. S50_ matches the name captured on the real meter. */
+export const S50_NAME_PREFIXES = ['S50_', 'S50', 's50', 'Mileseey', 'MILESEEY', 'MiLESEEY', 'MS'];
 
 export const S50_FIND_TIPS = [
   'Turn the meter on and wait until the Bluetooth icon is showing on its screen.',
-  'Fully close Smart Life (swipe it away). The meter keeps only one Bluetooth connection.',
-  'Find my S50 lists devices advertising Tuya service a201 or fd50, or whose name starts with Mileseey, S50, or MS. Chrome and Edge also match Tuya manufacturer id 0x07D0. Bluefy does not apply manufacturerData filters, so that check is skipped there.',
+  'Close any other app connected to the meter. It keeps only one connection. Smart Life cannot pair with this unit.',
+  'Find my S50 lists devices advertising service FFF0, or whose name starts with S50_, S50, Mileseey, or MS. Chrome and Edge also match Tuya manufacturer id 0x07D0. Bluefy does not apply manufacturerData filters, so that check is skipped there.',
   'Rows are often unnamed in Bluefy. Open the list once with the meter off and once with it on. The row that shows up only when the meter is on is the S50.',
   'Show all devices is the wide list, for when the meter is not in the short one.',
 ];
 
-export const canonicalUuid = u => String(u || '').trim().toLowerCase();
+/** Lowercase, and expand Bluefy's short forms (FFF0) onto the Bluetooth base UUID. */
+export function canonicalUuid(u) {
+  const s = String(u || '').trim().toLowerCase();
+  if (/^[0-9a-f]{4}$/.test(s)) return `0000${s}-0000-1000-8000-00805f9b34fb`;
+  if (/^[0-9a-f]{8}$/.test(s)) return `${s}-0000-1000-8000-00805f9b34fb`;
+  return s;
+}
+export const isOadService = u => canonicalUuid(u) === OAD_SERVICE;
+export const isS50SerialService = u => canonicalUuid(u) === S50_FFF0;
 export function serviceNote(uuid) { return SERVICE_NOTES[canonicalUuid(uuid)] || ''; }
 export function isTuyaService(uuid) { return S50_TRANSPORTS.some(t => t.service === canonicalUuid(uuid)); }
 
@@ -151,6 +166,7 @@ export function deviceRequestOptions({ mode = 'all', includeManufacturerData = f
   ].map(canonicalUuid))];
   if (mode !== 's50') return { acceptAllDevices: true, optionalServices };
   const filters = [
+    { services: [S50_FFF0] },
     ...S50_TRANSPORTS.map(t => ({ services: [t.service] })),
     ...S50_NAME_PREFIXES.map(namePrefix => ({ namePrefix })),
   ];
@@ -176,7 +192,7 @@ export function bleErrorFacts(err) {
 
 export function bleErrorRecord(err, step, device) {
   const facts = bleErrorFacts(err);
-  const friendly = explainBleError(err).message;
+  const friendly = explainBleError(err, step).message;
   const deviceName = device?.name || '';
   const deviceId = device?.id || '';
   const lines = [
@@ -194,14 +210,18 @@ export function bleErrorRecord(err, step, device) {
   };
 }
 
-export function explainBleError(err) {
+export function explainBleError(err, step) {
   const facts = bleErrorFacts(err);
   const name = facts.name;
   const raw = facts.message;
   const low = raw.toLowerCase();
   // Bluefy rejects requestDevice() with the number 2 when the chooser is cancelled or Bluetooth is off
-  // (observed by the Joy-Con Web Bluetooth demo: `if (isBluefy && error === 2)`).
+  // (Joy-Con Web Bluetooth demo: `if (isBluefy && error === 2)`). The same number from a later GATT
+  // call is not that chooser event.
   if ((facts.code === 2 || raw.trim() === '2') && (name === '' || name === 'Error')) {
+    if (step && step !== 'requestDevice') {
+      return { code: 'gatt', tone: 'error', message: `Bluetooth returned code 2 during ${step}. That is a failed GATT call, not a closed device list.` };
+    }
     return { code: 'cancelled', tone: 'info', message: 'Bluefy returned code 2. That is what it returns when the device list is closed with nothing selected, and also when Bluetooth is turned off. Turn Bluetooth on, then use Find my S50. If the rows have no name, compare the list with the meter off and with it on.' };
   }
   const detail = (friendly) => {
@@ -278,27 +298,11 @@ async function discoverServices(gatt, log, device) {
   } catch (e) {
     log(bleErrorRecord(e, 'getPrimaryServices', device));
   }
-  // Always probe each requested UUID. Bluefy's getPrimaryServices() with no argument can come back empty
-  // even when getPrimaryService(uuid) succeeds. A miss is logged and does not stop the others.
-  for (const uuid of deviceRequestOptions().optionalServices) {
-    if (found.has(uuid)) continue;
-    try {
-      const s = await gatt.getPrimaryService(uuid);
-      remember(s);
-      log({ t: 'service-hit', step: 'getPrimaryService', uuid, deviceName: device.name || undefined, deviceId: device.id || undefined });
-    } catch (e) {
-      const facts = bleErrorFacts(e);
-      if (facts.name === 'NotFoundError') {
-        log({ t: 'service-miss', step: 'getPrimaryService', uuid, name: facts.name, message: facts.message, code: facts.code, deviceName: device.name || undefined, deviceId: device.id || undefined });
-      } else {
-        const rec = bleErrorRecord(e, 'getPrimaryService', device);
-        rec.uuid = uuid;
-        log(rec);
-      }
-    }
-  }
+  // Do not call getPrimaryService for UUIDs the device did not return. On Bluefy a missing
+  // service rejects with code 2, which flooded Nathan's log. optionalServices still has to
+  // name FFF0 before connect, or Chrome will not return it from getPrimaryServices().
   if (!found.size) {
-    log({ t: 'notice', step: 'discover', msg: 'No GATT services were returned. getPrimaryServices() and a separate getPrimaryService() for every requested UUID were both tried. The link may have dropped, or this browser hid the services.' });
+    log({ t: 'notice', step: 'discover', msg: 'getPrimaryServices() returned nothing. No further service probes were made.' });
   }
   return [...found.values()];
 }
@@ -321,7 +325,7 @@ export async function scan(log = () => {}, env = currentBleEnv(), mode = 'all') 
     acceptAllDevices: !!options.acceptAllDevices, filters: options.filters || null, optionalServices: options.optionalServices,
   });
   if (mode === 's50' && bluefy) {
-    log({ t: 'notice', msg: 'Bluefy does not apply manufacturerData filters (a filter that uses one matches nothing). Find my S50 is using the Tuya service UUIDs and the name prefixes only.' });
+    log({ t: 'notice', msg: 'Bluefy does not apply manufacturerData filters (a filter that uses one matches nothing). Find my S50 is using service FFF0 and the name prefixes (S50_, S50, Mileseey, MS).' });
   }
   let dev;
   try {
@@ -348,7 +352,7 @@ export async function scan(log = () => {}, env = currentBleEnv(), mode = 'all') 
   catch (e) { abortScan(log, e, 'gatt.connect', deviceInfo); }
   log({ t: 'connected', step: 'gatt.connect', name: deviceInfo.name, id: deviceInfo.id, msg: `GATT connected: ${deviceInfo.name || '(no name)'} (${deviceInfo.id || 'no id'})` });
   const services = await discoverServices(gatt, log, deviceInfo);
-  let sawTuya = false;
+  let sawTuya = false; let sawFff1 = false; let fff2 = null;
   for (const s of services) {
     const note = serviceNote(s.uuid);
     if (isTuyaService(s.uuid)) sawTuya = true;
@@ -363,25 +367,37 @@ export async function scan(log = () => {}, env = currentBleEnv(), mode = 'all') 
     }
     const described = chars.map(c => ({ uuid: c.uuid, props: characteristicProps(c.properties) }));
     log({ t: 'service', step: 'getCharacteristics', uuid: s.uuid, note, characteristics: described, name: deviceInfo.name, id: deviceInfo.id });
+    if (isOadService(s.uuid)) {
+      log({ t: 'notice', step: 'oad-skip', msg: 'TI OAD firmware-update service (F000FFC0). Not read, not subscribed, not written.' });
+      continue;
+    }
     for (const c of chars) {
       const props = characteristicProps(c.properties);
+      const cu = canonicalUuid(c.uuid);
+      if (cu === S50_FFF2) fff2 = c;
       log({ t: 'char', step: 'getCharacteristics', service: s.uuid, uuid: c.uuid, props: props.join(','), name: deviceInfo.name, id: deviceInfo.id });
-      // Read and subscribe only. Never writeValue: a pairing write can lock the meter to this browser.
-      if (c.properties?.read) {
-        try { const v = await c.readValue(); log({ t: 'read', step: 'readValue', uuid: c.uuid, hex: toHex(v), name: deviceInfo.name, id: deviceInfo.id }); }
-        catch (e) {
+      // FFF2 may be written only by an explicit, documented command. None is known for this meter, so nothing is written.
+      if (c.properties?.read && cu !== S50_FFF1) {
+        try {
+          const v = await c.readValue();
+          log({ t: 'read', step: 'readValue', uuid: c.uuid, hex: toHex(v), ascii: asciiOf(v), name: deviceInfo.name, id: deviceInfo.id });
+        } catch (e) {
           const rec = bleErrorRecord(e, 'readValue', deviceInfo);
           rec.uuid = c.uuid;
           log(rec);
         }
       }
-      if (c.properties?.notify || c.properties?.indicate) {
+      const notify = c.properties?.notify || c.properties?.indicate;
+      const onSerial = isS50SerialService(s.uuid);
+      if (notify && (!onSerial || cu === S50_FFF1)) {
+        if (cu === S50_FFF1) sawFff1 = true;
         try {
           await c.startNotifications();
           c.addEventListener('characteristicvaluechanged', e => {
             const dv = e.target.value;
+            const decoded = decodeS50Payload(dv);
             const hit = adapters.map(a => a.match?.(dev) && a.decode(s.uuid, c.uuid, dv)).find(Boolean);
-            log({ t: 'notify', step: 'characteristicvaluechanged', service: s.uuid, uuid: c.uuid, hex: toHex(dv), guesses: guessDecodes(dv), decoded: hit || null, name: deviceInfo.name, id: deviceInfo.id });
+            log({ t: 'notify', step: 'characteristicvaluechanged', service: s.uuid, uuid: c.uuid, hex: toHex(dv), ascii: asciiOf(dv), guesses: guessDecodes(dv), decoded: decoded || hit || null, name: deviceInfo.name, id: deviceInfo.id });
           });
           log({ t: 'subscribed', step: 'startNotifications', uuid: c.uuid, name: deviceInfo.name, id: deviceInfo.id });
         } catch (e) {
@@ -393,7 +409,85 @@ export async function scan(log = () => {}, env = currentBleEnv(), mode = 'all') 
     }
   }
   if (sawTuya) log({ t: 'notice', msg: TUYA_NOTICE });
-  return { device: dev, disconnect: () => dev.gatt.disconnect() };
+  if (sawFff1) log({ t: 'notice', msg: 'FFF1 notifications are on. Press the measure button on the meter and leave this page open. No bytes are written to FFF2 unless you press Send start command, and that button sends nothing until a command is known. The TI OAD service is not touched.' });
+  return { device: dev, disconnect: () => dev.gatt.disconnect(), fff2 };
+}
+
+export function bytesOf(dv) {
+  return new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+}
+export function asciiOf(dv) {
+  return Array.from(bytesOf(dv), b => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '.')).join('');
+}
+
+const UNIT_KIND = [
+  ['m3', 'volume', n => n], ['m³', 'volume', n => n],
+  ['m2', 'area', n => n], ['m²', 'area', n => n],
+  ['mm', 'length', n => n * 0.001], ['cm', 'length', n => n * 0.01],
+  ['ft', 'length', n => n * 0.3048], ['in', 'length', n => n * 0.0254],
+  ['m', 'length', n => n],
+];
+
+/** Pull a number-with-unit out of an ASCII fragment. Returns canonical SI (m, m², or m³). */
+export function parseDistanceText(text) {
+  const src = String(text || '');
+  const ftin = src.match(/(\d+)\s*ft\s*0*(\d+(?:\.\d+)?)\s*in/i);
+  if (ftin) {
+    const feet = Number(ftin[1]); const inches = Number(ftin[2]);
+    return { value: (feet + inches / 12) * 0.3048, unit: 'ftin', kind: 'length', text: `${feet} ft ${inches} in`, how: 'ftin' };
+  }
+  const re = /(-?\d+(?:\.\d+)?)\s*(m3|m³|m2|m²|mm|cm|ft|in|m)(?![a-z0-9])/ig;
+  let last = null; let m;
+  while ((m = re.exec(src))) last = m;
+  if (!last) return null;
+  const n = Number(last[1]);
+  const spec = UNIT_KIND.find(([u]) => u.toLowerCase() === last[2].toLowerCase());
+  if (!spec || !Number.isFinite(n)) return null;
+  return { value: spec[2](n), unit: spec[0].replace('³', '3').replace('²', '2'), kind: spec[1], text: `${n} ${last[2]}`, how: 'unit' };
+}
+
+/** Decode one FFF1 notification. Unknown frames return null; the raw hex and ASCII are still logged. */
+export function decodeS50Payload(dv) {
+  const bytes = bytesOf(dv);
+  if (bytes.length >= 6 && bytes[0] === 0x00 && bytes[1] === 0xff && bytes[2] === 0x01 && bytes[3] === 0x44) {
+    let end = bytes.indexOf(0x17);
+    if (end < 4) end = bytes.length;
+    const text = new TextDecoder().decode(bytes.subarray(4, end));
+    const parsed = parseDistanceText(text);
+    if (parsed) return { ...parsed, how: 'fff1-frame' };
+  }
+  const parsed = parseDistanceText(asciiOf(dv));
+  return parsed ? { ...parsed, how: 'ascii' } : null;
+}
+
+/**
+ * No Mileseey S50 start command is published. The closest public laser with FFF0 / FFF1 notify /
+ * FFF2 write (UNI-T LM60BS) gets readings when the physical button is pressed and does not
+ * document a write that starts a measurement. FFF2 on this meter reads back the firmware
+ * version, so it is not a measurement register. Null means the button must not write.
+ */
+export const S50_FFF2_START = null;
+
+/** Write bytes to FFF2 only. Refuses the TI OAD service and any other characteristic. Logs the exact bytes first. */
+export async function writeFff2(characteristic, bytes, log = () => {}, device) {
+  const uuid = canonicalUuid(characteristic?.uuid || '');
+  if (isOadService(characteristic?.service) || uuid.startsWith('f000ffc') || uuid !== S50_FFF2) {
+    const err = new Error('Refusing to write. Only FFF2 on the serial service may be written, and only a documented command. The OAD firmware service is never written.');
+    err.name = 'NotSupportedError';
+    throw err;
+  }
+  if (!bytes || !bytes.length) {
+    log({ t: 'notice', step: 'writeValue', uuid: characteristic.uuid, deviceName: device?.name, deviceId: device?.id, msg: 'Send start command was pressed. Nothing was written to FFF2: no start command is documented for the S50.' });
+    return { sent: false, hex: '' };
+  }
+  const payload = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
+  const hex = toHex(new DataView(payload.buffer, payload.byteOffset, payload.byteLength));
+  log({ t: 'write', step: 'writeValue', uuid: characteristic.uuid, hex, deviceName: device?.name, deviceId: device?.id, msg: `Writing ${payload.length} byte(s) to FFF2: ${hex}` });
+  if (typeof characteristic.writeValue === 'function' && characteristic.properties?.write !== false) await characteristic.writeValue(payload);
+  else if (typeof characteristic.writeValueWithoutResponse === 'function') await characteristic.writeValueWithoutResponse(payload);
+  else throw new Error('FFF2 cannot be written');
+  log({ t: 'wrote', step: 'writeValue', uuid: characteristic.uuid, hex, deviceName: device?.name, deviceId: device?.id, msg: `Wrote ${hex} to FFF2` });
+  return { sent: true, hex };
 }
 
 /** Pretty JSON for copy, share, and download. */

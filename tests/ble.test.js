@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  anchorDownloadWorks, bleAvailability, bleErrorFacts, bleErrorRecord, bleLogDocument, characteristicProps,
-  compactLogEntry, copyLogText, deviceRequestOptions, explainBleError, formatLogLines, isBluefy, scan,
-  serviceNote, shareLogText, S50_FIND_TIPS, S50_NAME_PREFIXES, S50_TRANSPORTS, TUYA_COMPANY_ID,
+  anchorDownloadWorks, bleAvailability, bleErrorFacts, bleErrorRecord, bleLogDocument, canonicalUuid,
+  characteristicProps, compactLogEntry, copyLogText, decodeS50Payload, deviceRequestOptions, explainBleError,
+  formatLogLines, isBluefy, isOadService, scan, serviceNote, shareLogText, S50_FIND_TIPS, S50_NAME_PREFIXES,
+  S50_TRANSPORTS, TUYA_COMPANY_ID, writeFff2,
 } from '../js/ble.js';
 
 const fail = (name, message) => Object.assign(new Error(message), { name });
@@ -139,11 +140,8 @@ test('scan requests every device, surfaces GATT failure, and does not write a pa
       name: 'Mileseey S50', id: 's50', addEventListener() {},
       gatt: {
         connect: async () => ({
-          getPrimaryServices: async () => [],
-          getPrimaryService: async (uuid) => {
-            if (uuid !== '0000fd50-0000-1000-8000-00805f9b34fb') throw fail('NotFoundError', 'no service');
-            return { uuid, getCharacteristics: async () => [notifyChar] };
-          },
+          getPrimaryServices: async () => [{ uuid: '0000fd50-0000-1000-8000-00805f9b34fb', getCharacteristics: async () => [notifyChar] }],
+          getPrimaryService: async () => { throw new Error('must not probe a service the device did not return'); },
           disconnect() {},
         }),
         disconnect() { writes.push('disconnect'); },
@@ -158,10 +156,10 @@ test('scan requests every device, surfaces GATT failure, and does not write a pa
   session.disconnect();
   assert.deepEqual(writes, ['disconnect']);
   assert.ok(log.some(e => e.t === 'connected' && e.step === 'gatt.connect' && e.name === 'Mileseey S50'));
-  assert.ok(log.some(e => e.t === 'services' && e.step === 'getPrimaryServices' && e.count === 0));
+  assert.ok(log.some(e => e.t === 'services' && e.step === 'getPrimaryServices' && e.count === 1));
   const svc = log.find(e => e.t === 'service' && e.uuid === '0000fd50-0000-1000-8000-00805f9b34fb');
   assert.equal(svc.characteristics[0].props.join(','), 'read,writeWithoutResponse,write,notify');
-  assert.ok(log.some(e => e.t === 'service-miss' && e.step === 'getPrimaryService' && e.name === 'NotFoundError'));
+  assert.equal(log.some(e => e.step === 'getPrimaryService'), false);
   assert.equal(log.some(e => e.t === 'char' && /writeValue/.test(JSON.stringify(e)) && e.step === 'writeValue'), false);
 });
 
@@ -169,7 +167,8 @@ test('Find my S50 filters are OR-ed, and Bluefy skips manufacturerData', async (
   assert.equal(TUYA_COMPANY_ID, 0x07d0);
   assert.ok(S50_NAME_PREFIXES.includes('Mileseey') && S50_NAME_PREFIXES.includes('S50') && S50_NAME_PREFIXES.includes('MS'));
   assert.match(S50_FIND_TIPS.join('\n'), /meter off/);
-  assert.match(S50_FIND_TIPS.join('\n'), /Smart Life/);
+  assert.match(S50_FIND_TIPS.join('\n'), /one connection/);
+  assert.ok(S50_NAME_PREFIXES.includes('S50_'));
   const wide = deviceRequestOptions();
   assert.equal(wide.acceptAllDevices, true);
   assert.equal(wide.filters, undefined);
@@ -182,6 +181,9 @@ test('Find my S50 filters are OR-ed, and Bluefy skips manufacturerData', async (
   assert.ok(narrow.filters.some(f => f.namePrefix === 'S50'));
   assert.ok(narrow.filters.some(f => f.namePrefix === 'MS'));
   assert.equal(narrow.filters.find(f => f.manufacturerData).manufacturerData[0].companyIdentifier, 0x07d0);
+  assert.equal(narrow.filters[0].services[0], '0000fff0-0000-1000-8000-00805f9b34fb');
+  assert.ok(narrow.filters.some(f => f.namePrefix === 'S50_'));
+  assert.ok(narrow.optionalServices.includes('0000fff0-0000-1000-8000-00805f9b34fb'));
   assert.equal(isBluefy({ userAgent: 'Mozilla/5.0 (iPhone) Bluefy/3.9' }), true);
   assert.equal(isBluefy({ userAgent: 'Chrome' }), false);
 
@@ -219,45 +221,61 @@ test('Find my S50 filters are OR-ed, and Bluefy skips manufacturerData', async (
   assert.ok(chromeLog.some(e => e.t === 'error' && e.name === 'TypeError' && e.step === 'requestDevice'));
 });
 
-test('per-UUID discovery still runs when getPrimaryServices throws, and nothing is written', async () => {
+test('S50 discovery uses only returned services, skips OAD, and does not write', async () => {
   const writes = [];
+  const subs = [];
+  const probes = [];
   const log = [];
+  const version = new DataView(new TextEncoder().encode('V9.0.1').buffer);
   const session = await scan(e => log.push(e), {
-    bluetooth: true, secure: true, userAgent: 'Chrome',
+    bluetooth: true, secure: true, userAgent: 'Bluefy',
     bluetoothApi: {
       requestDevice: async () => ({
-        name: '', id: 'blank', addEventListener() {},
+        name: 'S50_M54585', id: 'dev', addEventListener() {},
         gatt: {
           connect: async () => ({
-            getPrimaryServices: async () => { throw fail('NetworkError', 'GATT Server is disconnected.'); },
-            getPrimaryService: async (uuid) => {
-              if (uuid !== '0000a201-0000-1000-8000-00805f9b34fb') throw fail('NotFoundError', 'no service');
-              return {
-                uuid,
-                getCharacteristics: async () => [{
-                  uuid: '00002b10-0000-1000-8000-00805f9b34fb',
-                  properties: { notify: true, write: true },
-                  writeValue: async () => { writes.push('write'); },
-                  writeValueWithoutResponse: async () => { writes.push('wwr'); },
-                  startNotifications: async () => {},
-                  addEventListener() {},
-                }],
-              };
-            },
+            getPrimaryServices: async () => [
+              { uuid: 'FFF0', getCharacteristics: async () => [
+                { uuid: 'FFF1', properties: { notify: true }, startNotifications: async () => { subs.push('FFF1'); }, addEventListener() {}, writeValue: async () => { writes.push('fff1'); } },
+                { uuid: 'FFF2', properties: { read: true, write: true, writeWithoutResponse: true }, readValue: async () => version, writeValue: async () => { writes.push('fff2'); }, writeValueWithoutResponse: async () => { writes.push('fff2w'); }, addEventListener() {} },
+              ] },
+              { uuid: 'F000FFC0-0451-4000-B000-000000000000', getCharacteristics: async () => [
+                { uuid: 'F000FFC1-0451-4000-B000-000000000000', properties: { notify: true, write: true }, startNotifications: async () => { subs.push('FFC1'); }, writeValue: async () => { writes.push('oad'); }, addEventListener() {} },
+                { uuid: 'F000FFC2-0451-4000-B000-000000000000', properties: { notify: true, write: true }, startNotifications: async () => { subs.push('FFC2'); }, writeValue: async () => { writes.push('oad2'); }, addEventListener() {} },
+              ] },
+            ],
+            getPrimaryService: async (uuid) => { probes.push(uuid); throw new Error('probed'); },
             disconnect() {},
           }),
-          disconnect() { writes.push('disconnect'); },
+          disconnect() {},
         },
       }),
     },
   });
-  assert.ok(log.some(e => e.t === 'device' && e.name === '' && e.id === 'blank'));
-  assert.ok(log.some(e => e.t === 'error' && e.step === 'getPrimaryServices' && e.name === 'NetworkError'));
-  assert.ok(log.some(e => e.t === 'service-hit' && e.uuid === '0000a201-0000-1000-8000-00805f9b34fb'));
-  assert.ok(log.some(e => e.t === 'subscribed' && e.step === 'startNotifications'));
+  assert.deepEqual(probes, []);
+  assert.deepEqual(subs, ['FFF1']);
   assert.deepEqual(writes, []);
-  session.disconnect();
-  assert.deepEqual(writes, ['disconnect']);
+  assert.ok(log.some(e => e.t === 'read' && e.ascii === 'V9.0.1'));
+  assert.ok(log.some(e => e.step === 'oad-skip'));
+  assert.equal(canonicalUuid('FFF0'), '0000fff0-0000-1000-8000-00805f9b34fb');
+  assert.equal(isOadService('F000FFC0-0451-4000-B000-000000000000'), true);
+  const skipped = await writeFff2(session.fff2, null, e => log.push(e), { name: 'S50_M54585', id: 'dev' });
+  assert.equal(skipped.sent, false);
+  assert.equal(writes.length, 0);
+  assert.ok(log.some(e => /Nothing was written/.test(e.msg)));
+  await assert.rejects(() => writeFff2({ uuid: 'F000FFC1-0451-4000-B000-000000000000', writeValue: async () => { writes.push('oad'); } }, [1], () => {}), /OAD|FFF2/);
+  assert.deepEqual(writes, []);
+  const frame = new Uint8Array([0x00, 0xff, 0x01, 0x44, ...new TextEncoder().encode('000000002.823m'), 0x17]);
+  const reading = decodeS50Payload(new DataView(frame.buffer));
+  assert.equal(reading.how, 'fff1-frame');
+  assert.equal(reading.kind, 'length');
+  assert.ok(Math.abs(reading.value - 2.823) < 1e-9);
+  const ftin = decodeS50Payload(new DataView(Uint8Array.from([0x00, 0xff, 0x01, 0x44, ...new TextEncoder().encode('000000002ft06in'), 0x17]).buffer));
+  assert.ok(Math.abs(ftin.value - (2 + 6 / 12) * 0.3048) < 1e-9);
+  assert.equal(decodeS50Payload(new DataView(new TextEncoder().encode('V9.0.1').buffer)), null);
+  assert.equal(decodeS50Payload(new DataView(new TextEncoder().encode('12.5m').buffer)).kind, 'length');
+  assert.equal(explainBleError(2, 'getPrimaryService').code, 'gatt');
+  assert.equal(explainBleError(2).code, 'cancelled');
 });
 
 test('log export: compact view, copy, share, and Bluefy downloads', async () => {
