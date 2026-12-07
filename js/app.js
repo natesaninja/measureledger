@@ -6,9 +6,9 @@ import { load, save, log, backup, filterMeasurements, compareByLabel, comparable
 import { openMedia, memoryMedia, exportMedia, importMedia } from './media.js';
 import { FORMS, fillForm } from './forms.js';
 import { anchorDownloadWorks, bleAvailability, bleLogDocument, bleSupported, copyLogText, explainBleError, formatLogLines, S50_FIND_TIPS, scan, shareLogText } from './ble.js';
-import { agoText, clearLive, loadLive, pushReading, readingFromDecoded, saveLive } from './live.js';
+import { agoText, clearLive, formatLiveReading, loadLive, pushReading, readingFromDecoded, saveLive } from './live.js';
 import { createS50Link, routeMeterReading, statusLabel } from './s50-link.js';
-import { applyReading, backStep, gotoStep, loadCapture, measurementDrafts, planFromCapture, redoLast, roomMath, saveCapture, skipStep, startSession } from './room-capture.js';
+import { applyAreaFrame, applyReading, backStep, gotoStep, loadCapture, measurementDrafts, planFromCapture, redoLast, roomMath, saveCapture, skipStep, startSession } from './room-capture.js';
 import { APP_VERSION, appVersionLabel, updateHint } from './version.js';
 import { toCSV, parseImport } from './csv.js';
 import { TEMPLATES } from './templates.js';
@@ -467,14 +467,16 @@ function viewLive() {
   const latest = liveHist.readings[0];
   const link = meter.state();
   const status = statusLabel(link);
-  const hero = latest ? fl(latest.value) : '—';
-  const rows = liveHist.readings.map(r => `<li class="item live-row"><div class="main"><div class="t">${esc(fl(r.value))}</div><div class="when">${esc(new Date(r.at).toLocaleString())}${r.deviceName ? ` · ${esc(r.deviceName)}` : ''}${r.checksumOk ? '' : ' · checksum'}</div></div><button class="chip fix" data-save="${esc(r.id)}">Save</button></li>`).join('');
+  const shown = latest ? formatLiveReading(latest, unit(), db.settings.denom) : { hero: '—', detail: '', line: '—' };
+  const hero = shown.hero;
+  const rows = liveHist.readings.map(r => { const line = formatLiveReading(r, unit(), db.settings.denom).line; return `<li class="item live-row"><div class="main"><div class="t">${esc(line)}</div><div class="when">${esc(new Date(r.at).toLocaleString())}${r.deviceName ? ` · ${esc(r.deviceName)}` : ''}</div></div><button class="chip fix" data-save="${esc(r.id)}">Save</button></li>`; }).join('');
   const connectLabel = link.phase === 'connecting' ? 'Connecting…' : link.phase === 'connected' ? 'Disconnect' : (link.name ? 'Reconnect' : 'Connect');
   const roomBtn = capture ? `Resume ${capture.roomName}` : 'Measure a room';
   app.innerHTML = `${capture ? `<p class="card banner info">Room in progress: ${esc(capture.roomName)}. <a href="#/capture">Resume</a></p>` : ''}
    <p class="live-status" id="liveStatus">${esc(status)}</p>
    ${link.error ? `<p class="s bad">${esc(link.error)}</p>` : ''}
    <div class="live-hero${liveFlash ? ' flash' : ''}" id="liveHero">${esc(hero)}</div>
+   ${shown.detail ? `<p class="live-ago">${esc(shown.detail)}</p>` : ''}
    <p class="live-ago" id="liveAgo">${latest ? esc(agoText(latest.at)) : 'Press measure on the meter'}</p>
    <div class="live-dock"><button class="primary" id="bLiveGo" ${link.phase === 'connecting' ? 'disabled' : ''}>${esc(connectLabel)}</button>${link.phase === 'disconnected' && link.error ? '<button id="bLiveAll">Show all devices</button>' : ''}</div>
    <button id="bRoom" style="width:100%;min-height:56px;margin-bottom:.6rem">${esc(roomBtn)}</button>
@@ -502,7 +504,7 @@ function viewLive() {
 async function saveLiveRow(id) {
   const r = liveHist.readings.find(x => x.id === id); if (!r) return;
   const projects = db.projects.filter(p => !p.archived);
-  const res = await modal('Save reading', `<p>${esc(fl(r.value))} · ${esc(new Date(r.at).toLocaleString())}</p>
+  const res = await modal('Save reading', `<p>${esc(formatLiveReading(r, unit(), db.settings.denom).line)} · ${esc(new Date(r.at).toLocaleString())}</p>
     <label>Project</label><select name="pid"><option value="">New project…</option>${projects.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
     <label>New project name</label><input name="pname" placeholder="Bathroom">
     <label>Label</label><input name="label" placeholder="Wall A">`);
@@ -514,7 +516,9 @@ async function saveLiveRow(id) {
     log(db, 'create', 'project', p.id, `Created project "${p.name}"`, p.id);
   }
   const label = res.data.get('label').trim() || 'S50';
-  const n = newMeasurement({ projectId: pid, label, value: r.value, kind: r.kind || 'length', unit: 'm', original: r.counts != null ? `${r.counts} × 0.1 mm` : fl(r.value), source: 'ble', mode: 'distance', measuredAt: r.at, device: { model: 'S50', name: r.deviceName, id: r.deviceId, raw: r.hex } });
+  const area = r.kind === 'area';
+  const notes = [r.side1 != null ? `side 1 ${r.side1} m` : '', r.side2 != null ? `side 2 ${r.side2} m` : '', r.perimeter != null ? `perimeter ${r.perimeter} m` : ''].filter(Boolean).join('; ');
+  const n = newMeasurement({ projectId: pid, label, value: r.value, kind: r.kind || 'length', unit: area ? 'm2' : 'm', original: formatLiveReading(r, unit(), db.settings.denom).line, source: 'ble', mode: area ? 'area' : 'distance', notes, measuredAt: r.at, device: { model: 'S50', name: r.deviceName, id: r.deviceId, raw: r.hex } });
   db.measurements.push(n);
   log(db, 'create', 'measurement', n.id, `S50 "${label}" ${fl(r.value)}`, pid);
   touch(pid); persist(); toast('Saved to project');
@@ -523,6 +527,21 @@ async function saveLiveRow(id) {
 function feedCapture(row) {
   if (!capture) return 'idle';
   const now = Date.parse(row.at) || Date.now();
+  if (row.kind === 'area' && row.side1 != null && row.side2 != null) {
+    const areaHit = applyAreaFrame(capture, row, now);
+    if (!areaHit) return 'idle';
+    if (areaHit.action === 'duplicate') {
+      capturePending = row;
+      toast(`Same reading again (${formatLiveReading(row, unit(), db.settings.denom).line}). Tap Use it if you meant this step.`);
+      return 'duplicate';
+    }
+    capture = areaHit.session;
+    capturePending = null;
+    captureFlash = true;
+    saveCapture(capture);
+    if (!(location.hash || '').startsWith('#/capture')) toast(`${capture.roomName}: length and width`);
+    return 'filled';
+  }
   const hit = applyReading(capture, { value: row.value, counts: row.counts, at: row.at }, now);
   if (hit.action === 'duplicate') {
     capturePending = row;
@@ -604,7 +623,7 @@ function captureRun() {
   const hero = cur?.value != null ? fl(cur.value) : (s.status === 'review' ? 'Done' : '—');
   const math = roomMath(s);
   const rows = s.steps.map((st, i) => `<li><button type="button" class="cap-step${i === s.index ? ' on' : ''}" data-step="${i}"><span>${esc(st.label)}</span><b>${st.value != null ? esc(fl(st.value)) : (st.skipped ? 'skipped' : '—')}</b></button></li>`).join('');
-  const dup = capturePending ? `<div class="card banner warn">Same reading again (${esc(fl(capturePending.value))}). <button type="button" id="bUseDup">Use it</button></div>` : '';
+  const dup = capturePending ? `<div class="card banner warn">Same reading again (${esc(formatLiveReading(capturePending, unit(), db.settings.denom).line)}). <button type="button" id="bUseDup">Use it</button></div>` : '';
   const square = !math?.square ? '' : math.square.square
     ? `<p class="s">Square. Diagonal matches ${esc(lenBoth(math.square.ideal))}.</p>`
     : `<p class="banner warn">Out of square by ${esc(lenBoth(Math.abs(math.square.diff)))} (over 1/2"). Expected ${esc(lenBoth(math.square.ideal))}.</p>`;
@@ -635,7 +654,9 @@ function captureRun() {
   $('#bUseDup')?.addEventListener('click', () => {
     if (!capturePending || !capture) return;
     const now = Date.parse(capturePending.at) || Date.now();
-    const hit = applyReading(capture, { value: capturePending.value, counts: capturePending.counts, at: capturePending.at }, now, { force: true });
+    const hit = capturePending.kind === 'area'
+      ? applyAreaFrame(capture, capturePending, now, { force: true })
+      : applyReading(capture, { value: capturePending.value, counts: capturePending.counts, at: capturePending.at }, now, { force: true });
     capturePending = null;
     if (hit.action === 'filled') { capture = hit.session; captureFlash = true; saveCapture(capture); }
     captureRun();
@@ -787,7 +808,7 @@ function refreshLab() {
   if (lastLabReading?.decoded?.value != null && $('#bLive')) {
     $('#bLive').hidden = false;
     const d = lastLabReading.decoded;
-    const shown = d.kind === 'length' ? formatLength(d.value, unit(), { denom: db.settings.denom }) : d.text;
+    const shown = formatLiveReading(d, unit(), db.settings.denom).line;
     const check = d.checksum ? (d.checksumOk ? '' : ' · checksum mismatch') : '';
     $('#bLiveText').textContent = `${shown}${check}`;
   }
@@ -800,7 +821,7 @@ function handleMeterEvent(e) {
     bleLog.push({ at: now(), ...e });
     if (bleLog.length > 800) bleLog.splice(0, bleLog.length - 800);
   }
-  if (e.t === 'notify' && e.decoded && !e.decoded.unknown && e.decoded.value != null) {
+  if (e.t === 'notify' && e.decoded && !e.decoded.unknown && e.decoded.checksumOk !== false && !e.decoded.rejected && e.decoded.value != null) {
     lastLabReading = e;
     const row = readingFromDecoded(e.decoded, { hex: e.hex || '', deviceName: e.name || meter.state().name, deviceId: e.id || meter.state().id });
     const routed = routeMeterReading(row, { captureActive: !!capture, history: liveHist, push: pushReading, onCapture: feedCapture });

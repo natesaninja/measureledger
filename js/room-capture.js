@@ -78,6 +78,38 @@ export function applyReading(session, reading, now = Date.now(), { force = false
   };
 }
 
+/**
+ * A finished area shot fills Wall A length and Wall B width when both are still empty.
+ * It does not also add the second side as its own step.
+ */
+export function applyAreaFrame(session, frame, now = Date.now(), { force = false } = {}) {
+  if (!session || session.status === 'review' || !frame) return null;
+  if (frame.side1 == null || frame.side2 == null) return null;
+  const lengthIdx = session.steps.findIndex(s => s.key === 'length');
+  const widthIdx = session.steps.findIndex(s => s.key === 'width');
+  if (lengthIdx < 0 || widthIdx < 0) return null;
+  if (session.steps[lengthIdx].value != null || session.steps[widthIdx].value != null) return null;
+  if (!force && session.lastAt && now - session.lastAt < DUP_MS && session.lastCounts != null && frame.side2Counts != null && session.lastCounts === frame.side2Counts) {
+    return { action: 'duplicate', session, reading: frame };
+  }
+  const at = frame.at || new Date(now).toISOString();
+  const steps = session.steps.map((s, i) => {
+    if (i === lengthIdx) return { ...s, value: frame.side1, at, counts: frame.side1Counts ?? null, skipped: false };
+    if (i === widthIdx) return { ...s, value: frame.side2, at, counts: frame.side2Counts ?? null, skipped: false };
+    return s;
+  });
+  let index = Math.max(lengthIdx, widthIdx) + 1;
+  const last = index >= steps.length;
+  if (last) index = steps.length - 1;
+  return {
+    action: 'filled',
+    session: {
+      ...session, steps, index, status: last ? 'review' : 'active', lastFilled: widthIdx,
+      lastAt: now, lastValue: frame.side2, lastCounts: frame.side2Counts ?? null,
+    },
+  };
+}
+
 export function redoLast(session) {
   if (!session) return session;
   let i = session.lastFilled;

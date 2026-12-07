@@ -98,7 +98,7 @@ Nathan's meter is not a Smart Life device. Smart Life refuses to pair with it. A
 
 After connect the lab subscribes to FFF1, reads FFF2, and logs every notification as hex and ASCII. A frame that contains a number and a unit (plain ASCII, or the `00 FF 01 44 … 17` layout published for the UNI-T LM60BS, which uses the same service shape) becomes a live reading that can be saved into a project. Anything else stays in the log only.
 
-Pressing measure on the meter sends one 20-byte `APP:DIST` frame on FFF1. No start command is required, and nothing is written to FFF2. The distance is a little-endian count at bytes 10–13. `S50_DIST_SCALE_M` is `0.0001` (0.1 mm per count) until Nathan confirms it against the display. Bytes 18–19 are CRC-16/XMODEM of bytes 0–17, stored little-endian. A bad checksum is logged and the reading is still shown. The TI OAD service is never written.
+Pressing measure on the meter sends an `APP:DIST` frame on FFF1. A distance is 20 bytes. Area mode is 36 bytes (length byte `0x18`) and may arrive split across notifications; the app buffers until `10 + length + 2` bytes are in. No start command is required, and nothing is written to FFF2. The distance is a little-endian count at bytes 10–13. `S50_DIST_SCALE_M` is `0.0001` (0.1 mm per count). The last two bytes are CRC-16/XMODEM of every byte before them (`0 .. 10 + length`), stored little-endian. A bad checksum is logged and is not saved. A finished area frame is one result: the area, both sides, and the perimeter. The TI OAD service is never written.
 
 A normal session is: meter on, Find my S50 (or Show all devices), stay connected, press measure once, save the reading, then copy or share the log. Bluefy ignores the download link. Compact view collapses the long service list.
 
@@ -119,7 +119,7 @@ Opening `index.html` via `file://` will not work. ES modules and the service wor
 
 Push to a repository, then Settings → Pages → deploy from branch `main`, folder `/`. Paths are relative, so the app works under `/<repo>/`. Serve it with https if a phone should use Bluetooth; an `http://192.168…` address is not a secure context.
 
-On every release, bump `CACHE` in `sw.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.9`, derived from `APP_VERSION` in `js/version.js`.
+On every release, bump `CACHE` in `sw.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.10`, derived from `APP_VERSION` in `js/version.js`.
 
 ## Tech stack
 

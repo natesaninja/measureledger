@@ -393,12 +393,26 @@ export async function scan(log = () => {}, env = currentBleEnv(), mode = 'all') 
         if (cu === S50_FFF1) sawFff1 = true;
         try {
           await c.startNotifications();
+          let frameBuf = new Uint8Array(0);
           c.addEventListener('characteristicvaluechanged', e => {
             const dv = e.target.value;
-            const decoded = decodeS50Payload(dv);
-            const hit = adapters.map(a => a.match?.(dev) && a.decode(s.uuid, c.uuid, dv)).find(Boolean);
-            const unknown = decoded?.unknown ? `Unknown ${decoded.tag} frame` : undefined;
-            log({ t: 'notify', step: 'characteristicvaluechanged', service: s.uuid, uuid: c.uuid, hex: toHex(dv), ascii: asciiOf(dv), guesses: guessDecodes(dv), decoded: decoded || hit || null, msg: unknown, name: deviceInfo.name, id: deviceInfo.id });
+            const emit = (payload, decoded, msg) => {
+              const view = payload instanceof DataView ? payload : new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+              const hit = adapters.map(a => a.match?.(dev) && a.decode(s.uuid, c.uuid, view)).find(Boolean);
+              const unknown = decoded?.unknown ? `Unknown ${decoded.tag} frame` : (decoded?.rejected ? 'checksum mismatch' : undefined);
+              log({ t: 'notify', step: 'characteristicvaluechanged', service: s.uuid, uuid: c.uuid, hex: toHex(view), ascii: asciiOf(view), guesses: guessDecodes(view), decoded: decoded || hit || null, msg: msg || unknown, name: deviceInfo.name, id: deviceInfo.id });
+            };
+            if (cu !== S50_FFF1) { emit(dv, decodeS50Payload(dv)); return; }
+            const assembled = pushS50Bytes(frameBuf, dv);
+            frameBuf = assembled.buf;
+            if (!assembled.events.length) {
+              emit(dv, null, 'partial APP:DIST');
+              return;
+            }
+            for (const ev of assembled.events) {
+              if (ev.raw) emit(ev.raw, decodeS50Payload(ev.raw));
+              else emit(ev.frame, ev.decoded, ev.decoded?.text);
+            }
           });
           log({ t: 'subscribed', step: 'startNotifications', uuid: c.uuid, name: deviceInfo.name, id: deviceInfo.id });
         } catch (e) {
@@ -447,8 +461,16 @@ export function parseDistanceText(text) {
   return { value: spec[2](n), unit: spec[0].replace('³', '3').replace('²', '2'), kind: spec[1], text: `${n} ${last[2]}`, how: 'unit' };
 }
 
-/** Metres per raw count. Nathan's five shots look like 0.1 mm (2.562 m … 2.920 m). Change this one constant if the display disagrees. */
+/** Metres per raw count. Nathan's shots are 0.1 mm per count. Change this one constant if the display disagrees. */
 export const S50_DIST_SCALE_M = 1e-4;
+/** Square metres per raw area count on a long APP:DIST frame (0.001 m²). */
+export const S50_AREA_SCALE_M2 = 0.001;
+/** 0x7fffffff in an area-frame field means "not filled in yet". */
+export const S50_EMPTY = 0x7fffffff;
+export const S50_MODE_AREA = 0x05;
+export const S50_FLAG_INTERMEDIATE = 0x0001;
+export const S50_FLAG_FINAL = 0x0080;
+const APP_DIST = [0x41, 0x50, 0x50, 0x3a, 0x44, 0x49, 0x53, 0x54];
 
 /** CRC-16/XMODEM: poly 0x1021, init 0, no reflection, xorout 0. The S50 stores it little-endian. */
 export function crc16Xmodem(bytes, start = 0, end = bytes.length) {
@@ -470,23 +492,62 @@ function appTag(bytes) {
   return tag;
 }
 
-/** Decode one FFF1 notification. A bad checksum does not drop the reading. Unknown frames return null, except other APP:* tags. */
+function u32le(bytes, i) {
+  return ((bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24)) >>> 0);
+}
+function optionalCount(bytes, i) {
+  const n = u32le(bytes, i);
+  return n === S50_EMPTY ? null : n;
+}
+
+/**
+ * Decode one complete APP:DIST frame (20 bytes for a distance, 36 for area) or another FFF1 payload.
+ * The CRC covers every byte before it. Its end is `10 + length`, from the length byte, not a fixed 18.
+ * A bad checksum is still parsed (`checksumOk: false`, `rejected: true`) so the lab can show it, and callers drop it.
+ */
 export function decodeS50Payload(dv) {
   const bytes = bytesOf(dv);
   const tag = appTag(bytes);
-  if (tag === 'APP:DIST' && bytes.length >= 20) {
-    const counts = bytes[10] | (bytes[11] << 8) | (bytes[12] << 16) | (bytes[13] << 24);
-    const flags = bytes[16] | (bytes[17] << 8);
-    const stored = bytes[18] | (bytes[19] << 8);
-    const calc = crc16Xmodem(bytes, 0, 18);
-    const value = counts * S50_DIST_SCALE_M;
-    return {
-      value, unit: 'm', kind: 'length', counts, flags,
-      text: `${value.toFixed(4)} m`,
-      how: 'app-dist', tag,
-      checksum: 'CRC-16/XMODEM',
-      checksumOk: calc === stored,
-    };
+  if (tag === 'APP:DIST' && bytes.length >= 10) {
+    const len = bytes[8];
+    const total = 10 + len + 2;
+    if (len >= 8 && bytes.length >= total) {
+      const crcAt = 10 + len;
+      const stored = bytes[crcAt] | (bytes[crcAt + 1] << 8);
+      const calc = crc16Xmodem(bytes, 0, crcAt);
+      const counts = u32le(bytes, 10);
+      const mode = bytes[15] || 0;
+      const flags = bytes[16] | (bytes[17] << 8);
+      const distance = counts * S50_DIST_SCALE_M;
+      const checksumOk = calc === stored;
+      const base = {
+        tag, how: 'app-dist', checksum: 'CRC-16/XMODEM', checksumOk, rejected: !checksumOk,
+        counts, flags, mode, distance, frameLength: total,
+        final: (flags & S50_FLAG_FINAL) !== 0,
+        intermediate: (flags & S50_FLAG_INTERMEDIATE) !== 0,
+      };
+      if (len >= 24) {
+        const areaCounts = optionalCount(bytes, 18);
+        const perimeterCounts = optionalCount(bytes, 22);
+        const side2Counts = optionalCount(bytes, 26);
+        const side1Counts = optionalCount(bytes, 30);
+        const side1 = side1Counts == null ? null : side1Counts * S50_DIST_SCALE_M;
+        const side2 = side2Counts == null ? null : side2Counts * S50_DIST_SCALE_M;
+        const area = areaCounts == null ? null : areaCounts * S50_AREA_SCALE_M2;
+        const perimeter = perimeterCounts == null ? null : perimeterCounts * S50_DIST_SCALE_M;
+        Object.assign(base, { area, areaCounts, perimeter, perimeterCounts, side1, side2, side1Counts, side2Counts });
+      }
+      if (!checksumOk) {
+        return { ...base, value: distance, unit: 'm', kind: 'length', text: `${distance.toFixed(4)} m` };
+      }
+      if (mode === S50_MODE_AREA && base.final && base.area != null) {
+        return { ...base, value: base.area, unit: 'm2', kind: 'area', modeName: 'area', text: `${base.area.toFixed(3)} m²` };
+      }
+      if (mode !== 0 && mode !== S50_MODE_AREA) {
+        return { ...base, value: distance, unit: 'm', kind: 'length', modeName: `mode ${mode}`, unknownMode: true, text: `mode ${mode} · ${distance.toFixed(4)} m` };
+      }
+      return { ...base, value: distance, unit: 'm', kind: 'length', modeName: mode === S50_MODE_AREA ? 'area' : 'distance', text: `${distance.toFixed(4)} m` };
+    }
   }
   if (tag.startsWith('APP:') && tag !== 'APP:DIST') {
     return { unknown: true, tag, value: null, how: 'app-unknown' };
@@ -500,6 +561,69 @@ export function decodeS50Payload(dv) {
   }
   const parsed = parseDistanceText(asciiOf(dv));
   return parsed ? { ...parsed, how: 'ascii' } : null;
+}
+
+function concatBytes(a, b) {
+  const left = a?.length ? a : new Uint8Array(0);
+  const right = b?.length ? b : new Uint8Array(0);
+  if (!left.length) return right.slice();
+  if (!right.length) return left.slice();
+  const out = new Uint8Array(left.length + right.length);
+  out.set(left, 0);
+  out.set(right, left.length);
+  return out;
+}
+function isAppDistAt(buf, i) {
+  if (i < 0 || i + APP_DIST.length > buf.length) return false;
+  for (let k = 0; k < APP_DIST.length; k++) if (buf[i + k] !== APP_DIST[k]) return false;
+  return true;
+}
+function findAppDist(buf) {
+  const n = APP_DIST.length;
+  for (let i = 0; i <= buf.length - n; i++) if (isAppDistAt(buf, i)) return i;
+  return -1;
+}
+function tagPrefixTail(buf) {
+  const max = Math.min(APP_DIST.length - 1, buf.length);
+  for (let n = max; n > 0; n--) {
+    let ok = true;
+    for (let k = 0; k < n; k++) if (buf[buf.length - n + k] !== APP_DIST[k]) { ok = false; break; }
+    if (ok) return n;
+  }
+  return 0;
+}
+
+/**
+ * Append one FFF1 notification. A long APP:DIST may arrive in pieces; the length byte says when it is complete.
+ * `events` are either `{ raw }` (not an APP:DIST frame) or `{ frame, decoded, rejected }`.
+ */
+export function pushS50Bytes(buf, chunk) {
+  const piece = chunk instanceof Uint8Array ? chunk : bytesOf(chunk);
+  let data = concatBytes(buf, piece);
+  const events = [];
+  while (data.length) {
+    const at = findAppDist(data);
+    if (at < 0) {
+      const keep = tagPrefixTail(data);
+      if (data.length > keep) events.push({ raw: data.slice(0, data.length - keep) });
+      data = data.slice(data.length - keep);
+      break;
+    }
+    if (at > 0) {
+      events.push({ raw: data.slice(0, at) });
+      data = data.slice(at);
+    }
+    if (data.length < 10) break;
+    const len = data[8];
+    if (len < 8 || len > 48) { data = data.slice(1); continue; }
+    const total = 10 + len + 2;
+    if (data.length < total) break;
+    const frame = data.slice(0, total);
+    data = data.slice(total);
+    const decoded = decodeS50Payload(frame);
+    events.push({ frame, decoded, rejected: !decoded || decoded.checksumOk === false });
+  }
+  return { buf: data, events };
 }
 
 /**
