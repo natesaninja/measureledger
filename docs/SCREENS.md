@@ -10,7 +10,7 @@ Hash-routed single page. The top bar has Live · Projects · Search · Compare �
 | `#/p/:id` | **Project** with tabs: *Readings* (list + filters), *Plan* (→ editor), *Photos & voice*, *Form* (job form), *Calcs* (saved results). The ⋯ menu has CSV, XLSX, standard/detailed report, plan, share file, rename, archive, delete | ✅ |
 | dialog | **Add/Edit measurement**: parses length, area, volume, angle and pitch; mode `pitch` switches kind to slope; photos and voice notes on saved readings | ✅ |
 | overlay | **Photo annotator**: dimension (two taps, type / saved reading / next S50 shot), arrow, line, box, text, pinned reading. Pinch to zoom. Share a flattened PNG. The original photo is unchanged | ✅ |
-| `#/plan/:id` | **Plan editor** (SVG): floors, rooms (draw by taps or start from a rectangle), snap 45°/10 cm, select a wall → assign reading or typed length, label, openings; diagonal checks; area, perimeter, wall gross/net, volume, closure gap, squareness; export SVG/PNG/DXF 2D/DXF 3D/points CSV | ✅ |
+| `#/plan/:id` | **Plan editor** (SVG): floors, rooms from rectangle, L, U, T, or taps. Corners start at 90°. Measure walls from the S50 or type them. Right-angle rooms fill the last two walls and warn on the closure gap. Openings, area, perimeter, export SVG/PNG/DXF/points CSV | ✅ |
 | `#/search` | **Search all** | ✅ |
 | `#/compare` | **Compare**: labels used more than once → table across projects and dates with Δ vs previous and Δ vs first, plus range and spread | ✅ |
 | `#/calc` | **Calculators**: roof pitch/rafter, earthworks (grid or average depth, swell), area, volume, Pythagorean, squareness, slope, flooring, drywall, posts, cut list; "Save to project" | ✅ |

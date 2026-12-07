@@ -40,8 +40,8 @@ The Bluetooth screen when the API is missing. Bluefy on iOS, or Chrome or Edge o
 
 **Plans** (`#/plan/:id`)
 
-- SVG sketch, wall by wall or from a rectangle. Several rooms and floors.
-- Assign a reading to a wall and the plan uses that length. Unmeasured walls are adjusted so a closed room closes, and the gap is shown.
+- SVG sketch from a rectangle, L, U, or T, or a free polygon. Corners start at 90°. Several rooms and floors.
+- Measure walls one at a time from the S50, or type them. Right-angle rooms fill the last two walls and warn when the outline misses closing by more than 0.5% of the perimeter or 1 in (25 mm).
 - Area, perimeter, volume, gross and net wall area. Openings are subtracted.
 - Squareness from diagonals. Export SVG, PNG, DXF (2D or extruded), and a points CSV.
 
@@ -122,7 +122,7 @@ Opening `index.html` via `file://` will not work. ES modules and the service wor
 
 Push to a repository, then Settings → Pages → deploy from branch `main`, folder `/`. Paths are relative, so the app works under `/<repo>/`. Serve it with https if a phone should use Bluetooth; an `http://192.168…` address is not a secure context.
 
-On every release, bump `APP_VERSION` in `js/version.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.16`, derived from that constant. Decimal feet show three places, including trailing zeros (`4.100 ft`), the same way the S50 screen does. Feet-and-inches and metric lengths are unchanged. DXF coordinates stay at full precision.
+On every release, bump `APP_VERSION` in `js/version.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.17`, derived from that constant. Decimal feet show three places, including trailing zeros (`4.100 ft`), the same way the S50 screen does. Feet-and-inches and metric lengths are unchanged. DXF coordinates stay at full precision.
 
 ## Releases
 

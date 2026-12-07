@@ -1,7 +1,7 @@
 import { parseLength, formatLength, formatValue, formatArea, formatVolume, M_PER, parseArea, parseVolume, parseAngle, formatPitch, pitchFromDeg } from './units.js';
 import * as calc from './calc.js';
 import { newProject, newMeasurement, MODES, KINDS, migrate, validateBackup, uid, SCHEMA_VERSION } from './model.js';
-import { newRoom } from './sketch-geom.js';
+import { newRoom, solveRoom } from './sketch-geom.js';
 import { load, save, log, backup, filterMeasurements, compareByLabel, comparableLabels, backupDue } from './store.js';
 import { openMedia, memoryMedia, exportMedia, importMedia } from './media.js';
 import { FORMS, fillForm } from './forms.js';
@@ -32,11 +32,15 @@ const proj = id => db.projects.find(p => p.id === id);
 const measOf = pid => db.measurements.filter(m => m.projectId === pid);
 const media = (() => { try { return globalThis.indexedDB ? openMedia() : memoryMedia(); } catch { return memoryMedia(); } })();
 const dimWaiters = [];
+const lengthWatchers = new Set();
 const ctx = {
   get db() { return db; }, media, persist: () => persist(), toast: m => toast(m), modal: (...a) => modal(...a), confirmBox: (...a) => confirmBox(...a), esc: s => esc(s),
   fl: v => fl(v), fmt: m => fmt(m), unit: () => unit(), fmtArea: v => formatArea(v, unit(), disp()), fmtVol: v => formatVolume(v, unit(), disp()),
   download: (...a) => download(...a), downloadBlob: (n, b) => downloadBlob(n, b), log: (...a) => log(db, ...a), render: () => render(), proj: id => proj(id), measOf: id => measOf(id), touch: id => touch(id),
   nextReading: () => new Promise(resolve => { dimWaiters.push(resolve); }),
+  watchLengths: fn => { lengthWatchers.add(fn); return () => lengthWatchers.delete(fn); },
+  shotsPer: () => shotsPer(),
+  shotOpts: () => shotOpts(),
 };
 
 function persist() {
@@ -217,7 +221,10 @@ async function projectMenu(p) {
   if (!r) return; const a = r.action;
   if (a === 'csv') {
     const estimates = db.calcs.filter(c => c.projectId === p.id && c.type === 'estimate').map(c => ({ room: c.title, result: c.result }));
-    download(`${slug(p.name)}_${stamp()}.csv`, toCSV(measOf(p.id), unit(), true, ftDigits(), estimates), 'text/csv;charset=utf-8');
+    const { floorData } = await import('./sketch.js');
+    const plan = floorData(ctx, p.id, null);
+    const walls = plan.rooms.flatMap((r, i) => plan.solved[i].wallInfo.map(w => ({ room: r.name, wall: w.label, length: +w.length.toFixed(4), source: w.derived ? 'derived' : (w.assigned ? 'measured' : 'drawn') })));
+    download(`${slug(p.name)}_${stamp()}.csv`, toCSV(measOf(p.id), unit(), true, ftDigits(), estimates, walls), 'text/csv;charset=utf-8');
     log(db, 'export', 'project', p.id, 'Exported CSV', p.id); persist();
   }
   if (a === 'report') location.hash = `#/report/${p.id}`;
@@ -248,7 +255,7 @@ async function exportXLSX(p) {
   const { rooms, solved } = floorData(ctx, p.id, null);
   if (rooms.length) {
     sheets.push({ name: 'Rooms', rows: [['Floor', 'Room', 'Floor area m²', 'Perimeter m', 'Height m', 'Gross wall m²', 'Openings m²', 'Net wall m²', 'Volume m³', 'Closure gap m'], ...rooms.map((r, i) => { const s = solved[i]; return [r.floor, r.name, +s.area.toFixed(4), +s.perimeter.toFixed(4), r.height, +s.grossWall.toFixed(4), +s.openingArea.toFixed(4), +s.netWall.toFixed(4), +s.volume.toFixed(4), +s.closure.toFixed(4)]; })] });
-    sheets.push({ name: 'Walls', rows: [['Floor', 'Room', 'Wall', 'Length m', 'Length', 'Source', 'Gross m²', 'Openings m²', 'Net m²'], ...rooms.flatMap((r, i) => solved[i].wallInfo.map(w => [r.floor, r.name, w.label, +w.length.toFixed(4), fl(w.length), w.assigned ? 'reading' : 'drawn', +w.gross.toFixed(4), +w.openings.toFixed(4), +w.net.toFixed(4)]))] });
+    sheets.push({ name: 'Walls', rows: [['Floor', 'Room', 'Wall', 'Length m', 'Length', 'Source', 'Gross m²', 'Openings m²', 'Net m²'], ...rooms.flatMap((r, i) => solved[i].wallInfo.map(w => [r.floor, r.name, w.label, +w.length.toFixed(4), fl(w.length), w.derived ? 'derived' : (w.assigned ? 'reading' : 'drawn'), +w.gross.toFixed(4), +w.openings.toFixed(4), +w.net.toFixed(4)]))] });
   }
   if (p.template && FORMS[p.template]) sheets.push({ name: 'Form', rows: [['Field', 'Value', 'Source'], ...fillForm(p.template, ms, p.form || {}).map(f => [f.label, formVal(f), f.source || ''])] });
   const cs = db.calcs.filter(c => c.projectId === p.id); if (cs.length) sheets.push({ name: 'Calculations', rows: [['Calculator', 'Inputs', 'Result', 'Date'], ...cs.map(c => [c.title, Object.entries(c.inputs).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(', '), c.result, c.at.slice(0, 10)])] });
@@ -1108,9 +1115,12 @@ function handleMeterEvent(e) {
       const row = readingFromDecoded(e.decoded, { hex: e.hex || '', deviceName: e.name || meter.state().name, deviceId: e.id || meter.state().id });
       if (row) {
         liveProgress = null;
-        if ((row.kind === 'length' || !row.kind) && dimWaiters.length) {
-          const waiters = dimWaiters.splice(0);
-          for (const fn of waiters) fn(row);
+        if (row.kind === 'length' || !row.kind) {
+          if (dimWaiters.length) {
+            const waiters = dimWaiters.splice(0);
+            for (const fn of waiters) fn(row);
+          }
+          for (const fn of [...lengthWatchers]) { try { fn(row); } catch (err) { console.error(err); } }
         }
         if (!capture && isRepeatableDistance(row) && (liveRepeat.on || shotsPer() > 1)) takeLiveDistance(row);
         else {
@@ -1181,8 +1191,11 @@ function viewEstimate(projectId) {
   const current = () => {
     const id = $('#estRoom').value;
     const known = measured.get(id) || { doors: [], windows: [] };
+    const shaped = rooms.find(r => r.id === id && r.closed && r.pts?.length >= 3);
+    const plan = shaped ? solveRoom(shaped, () => null) : null;
     return estimateRoom({
-      lengthM: lenOf('eL'), widthM: lenOf('eW'), heightM: lenOf('eH'),
+      lengthM: lenOf('eL'), widthM: lenOf('eW'), heightM: plan ? shaped.height : lenOf('eH'),
+      useShape: !!plan, floorM2: plan?.area, perimeterM: plan?.perimeter,
       doorCount: numOf('eDoors', 0), windowCount: numOf('eWins', 0),
       doors: known.doors, windows: known.windows,
       doorWidthM: lenOf('eDW'), doorHeightM: lenOf('eDH'), windowWidthM: lenOf('eWW'), windowHeightM: lenOf('eWH'),
