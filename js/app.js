@@ -4,7 +4,7 @@ import { newProject, newMeasurement, MODES, KINDS, migrate, validateBackup, uid,
 import { load, save, log, backup, filterMeasurements, compareByLabel, comparableLabels, backupDue } from './store.js';
 import { openMedia, memoryMedia, exportMedia, importMedia } from './media.js';
 import { FORMS, fillForm } from './forms.js';
-import { bleAvailability, bleSupported, explainBleError, scan } from './ble.js';
+import { bleAvailability, bleErrorRecord, bleSupported, S50_FIND_TIPS, scan } from './ble.js';
 import { toCSV, parseImport } from './csv.js';
 import { TEMPLATES } from './templates.js';
 
@@ -434,9 +434,10 @@ function viewBLE() {
   const logs = [];
   app.innerHTML = `<h1>Bluetooth lab</h1>
    <div class="card"><p>The Mileseey S50 uses the encrypted Smart Life (Tuya) Bluetooth link. This page can select the meter and list its services. It does not pair the meter — on some Mileseey models the first pairing is permanent and Smart Life will refuse the laser afterward — and it cannot yet save distances from those encrypted frames.</p>
-   <p class="s">Close Smart Life first. The meter accepts one connection. In the browser list it may be named Mileseey or S50, or it may have no name. Take a reading after it connects and watch the log. <a href="#/">Enter readings by hand</a> anytime.</p></div>
+   <ol>${S50_FIND_TIPS.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
+   <p class="s"><a href="#/">Enter readings by hand</a> anytime. That does not use Bluetooth.</p></div>
    <div id="bBanner" class="card banner" hidden role="alert"></div>
-   <div class="row"><button class="primary" id="bScan">Scan & connect…</button><button id="bStop" disabled>Disconnect</button><button id="bSave">Download log</button></div><pre id="bLog" class="log" aria-live="polite"></pre>`;
+   <div class="row"><button class="primary" id="bFind">Find my S50…</button><button id="bAll">Show all devices…</button><button id="bStop" disabled>Disconnect</button><button id="bSave">Download log</button></div><pre id="bLog" class="log" aria-live="polite"></pre>`;
   let sess = null; let attempt = 0; const pre = $('#bLog');
   const L = e => {
     logs.push({ at: now(), ...e });
@@ -446,24 +447,27 @@ function viewBLE() {
     else if (e.t === 'notice') showBleBanner(e.msg, 'info');
     else if (e.t === 'error') showBleBanner(e.msg, 'error');
   };
-  $('#bScan').onclick = async () => {
-    const btn = $('#bScan'); const mine = ++attempt; btn.disabled = true; showBleBanner('', 'info');
+  const start = mode => async () => {
+    const mine = ++attempt; const btns = [$('#bFind'), $('#bAll')];
+    btns.forEach(b => { if (b) b.disabled = true; });
+    showBleBanner('', 'info');
     const log = e => { if (mine === attempt) L(e); };
     try { sess?.disconnect(); } catch { /* already gone */ }
     try {
-      sess = await scan(log);
+      sess = await scan(log, undefined, mode);
       $('#bStop').disabled = false;
       const name = sess.device?.name || 'the device';
       const prior = $('#bBanner').hidden ? '' : $('#bBanner').textContent;
-      showBleBanner([`Connected to ${name}. Raw notifications appear below. This lab does not pair the meter and does not save readings yet.`, prior].filter(Boolean).join(' '), 'info');
+      showBleBanner([`Connected to ${name}. Raw notifications appear below. This lab does not pair the meter and does not save readings yet.`, prior].filter(Boolean).join('\n'), 'info');
     } catch (e) {
-      const info = explainBleError(e);
-      L({ t: 'error', code: info.code, msg: info.message });
+      if (!e.bleLogged) L(bleErrorRecord(e, e.step || 'scan', sess?.device));
       $('#bStop').disabled = true;
-    } finally { btn.disabled = false; }
+    } finally { btns.forEach(b => { if (b) b.disabled = false; }); }
   };
+  $('#bFind').onclick = start('s50');
+  $('#bAll').onclick = start('all');
   $('#bStop').onclick = () => {
-    try { sess?.disconnect(); } catch (e) { showBleBanner(explainBleError(e).message, 'error'); return; }
+    try { sess?.disconnect(); } catch (e) { L(bleErrorRecord(e, 'gatt.disconnect', sess?.device)); return; }
     $('#bStop').disabled = true; showBleBanner('Disconnected.', 'info');
   };
   $('#bSave').onclick = () => download(`ble-log_${stamp()}.json`, JSON.stringify(logs, null, 1), 'application/json');

@@ -14,5 +14,5 @@ Hash-routed single page. The top bar has Projects · Search · Compare · Calc �
 | `#/calc` | **Calculators**: roof pitch/rafter, earthworks (grid or average depth, swell), area, volume, Pythagorean, squareness, slope, flooring, drywall, posts, cut list; "Save to project" | ✅ |
 | `#/report/:id[/detailed]` | **Report**: standard (summary, form, dual-unit readings, plans, calcs) or detailed (+ wall/opening tables, annotated photos, voice note list, change history) → Print / Save PDF | ✅ |
 | `#/settings` | **More**: theme, units, precision, backup (with media)/restore, last backup date, audit, compare, Bluetooth. If Web Bluetooth is missing, the reason and what to use instead are shown here | ✅ |
-| `#/ble` | **Bluetooth lab**, or a full explanation when `navigator.bluetooth` is missing (iOS browsers, Firefox) or the page is not a secure context | 🧪 |
+| `#/ble` | **Bluetooth lab**: Find my S50 (service and name filters) or Show all devices. Full explanation when `navigator.bluetooth` is missing or the page is not a secure context | 🧪 |
 | `#/audit` | **Audit trail** | ✅ |

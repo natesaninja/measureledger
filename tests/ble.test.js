@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  bleAvailability, characteristicProps, deviceRequestOptions, explainBleError, scan, serviceNote, S50_TRANSPORTS,
+  bleAvailability, bleErrorFacts, bleErrorRecord, characteristicProps, deviceRequestOptions, explainBleError,
+  isBluefy, scan, serviceNote, S50_FIND_TIPS, S50_NAME_PREFIXES, S50_TRANSPORTS, TUYA_COMPANY_ID,
 } from '../js/ble.js';
 
 const fail = (name, message) => Object.assign(new Error(message), { name });
@@ -71,6 +72,25 @@ test('Bluetooth errors become specific messages', () => {
   const unsupported = explainBleError(fail('NotSupportedError', 'Web Bluetooth is not supported here.'));
   assert.equal(unsupported.code, 'unsupported');
   assert.match(unsupported.message, /not supported/);
+
+  const bluefyCancel = explainBleError(2);
+  assert.equal(bluefyCancel.code, 'cancelled');
+  assert.match(bluefyCancel.message, /code 2/);
+  assert.match(bluefyCancel.message, /closed with nothing selected/);
+  const rec = bleErrorRecord(2, 'requestDevice', null);
+  assert.equal(rec.step, 'requestDevice');
+  assert.equal(rec.name, '');
+  assert.equal(rec.message, '2');
+  assert.equal(rec.code, 2);
+  assert.match(rec.msg, /step: requestDevice/);
+  assert.match(rec.msg, /name: \(none\)/);
+  assert.match(rec.msg, /code: 2/);
+  const named = bleErrorRecord(fail('NetworkError', 'Connection attempt failed.'), 'gatt.connect', { name: 'Mileseey S50', id: 'abc' });
+  assert.equal(named.step, 'gatt.connect');
+  assert.equal(named.name, 'NetworkError');
+  assert.equal(named.message, 'Connection attempt failed.');
+  assert.match(named.msg, /device: Mileseey S50 \(abc\)/);
+  assert.deepEqual(bleErrorFacts(2), { name: '', message: '2', code: 2 });
 });
 
 test('scan requests every device, surfaces GATT failure, and does not write a pairing key', async () => {
@@ -134,6 +154,107 @@ test('scan requests every device, surfaces GATT failure, and does not write a pa
   assert.ok(log.some(e => e.t === 'read' && e.hex === '01 02 03'));
   assert.ok(log.some(e => e.t === 'notice' && /will not send a pairing command/.test(e.msg)));
   assert.equal(characteristicProps(notifyChar.properties).join(','), 'read,writeWithoutResponse,write,notify');
+  session.disconnect();
+  assert.deepEqual(writes, ['disconnect']);
+  assert.ok(log.some(e => e.t === 'connected' && e.step === 'gatt.connect' && e.name === 'Mileseey S50'));
+  assert.ok(log.some(e => e.t === 'services' && e.step === 'getPrimaryServices' && e.count === 0));
+  const svc = log.find(e => e.t === 'service' && e.uuid === '0000fd50-0000-1000-8000-00805f9b34fb');
+  assert.equal(svc.characteristics[0].props.join(','), 'read,writeWithoutResponse,write,notify');
+  assert.ok(log.some(e => e.t === 'service-miss' && e.step === 'getPrimaryService' && e.name === 'NotFoundError'));
+  assert.equal(log.some(e => e.t === 'char' && /writeValue/.test(JSON.stringify(e)) && e.step === 'writeValue'), false);
+});
+
+test('Find my S50 filters are OR-ed, and Bluefy skips manufacturerData', async () => {
+  assert.equal(TUYA_COMPANY_ID, 0x07d0);
+  assert.ok(S50_NAME_PREFIXES.includes('Mileseey') && S50_NAME_PREFIXES.includes('S50') && S50_NAME_PREFIXES.includes('MS'));
+  assert.match(S50_FIND_TIPS.join('\n'), /meter off/);
+  assert.match(S50_FIND_TIPS.join('\n'), /Smart Life/);
+  const wide = deviceRequestOptions();
+  assert.equal(wide.acceptAllDevices, true);
+  assert.equal(wide.filters, undefined);
+  const narrow = deviceRequestOptions({ mode: 's50', includeManufacturerData: true });
+  assert.equal(narrow.acceptAllDevices, undefined);
+  for (const f of narrow.filters) assert.equal(Object.keys(f).length, 1);
+  assert.ok(narrow.filters.some(f => f.services?.[0] === '0000a201-0000-1000-8000-00805f9b34fb'));
+  assert.ok(narrow.filters.some(f => f.services?.[0] === '0000fd50-0000-1000-8000-00805f9b34fb'));
+  assert.ok(narrow.filters.some(f => f.namePrefix === 'Mileseey'));
+  assert.ok(narrow.filters.some(f => f.namePrefix === 'S50'));
+  assert.ok(narrow.filters.some(f => f.namePrefix === 'MS'));
+  assert.equal(narrow.filters.find(f => f.manufacturerData).manufacturerData[0].companyIdentifier, 0x07d0);
+  assert.equal(isBluefy({ userAgent: 'Mozilla/5.0 (iPhone) Bluefy/3.9' }), true);
+  assert.equal(isBluefy({ userAgent: 'Chrome' }), false);
+
+  const bluefyOpts = [];
+  const bluefyLog = [];
+  await assert.rejects(() => scan(e => bluefyLog.push(e), {
+    bluetooth: true, secure: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Bluefy',
+    bluetoothApi: { requestDevice: async (opts) => { bluefyOpts.push(opts); throw 2; } },
+  }, 's50'), e => e.bleLogged === true && e.step === 'requestDevice' && e.code === 2);
+  assert.equal(bluefyOpts.length, 1);
+  assert.equal(bluefyOpts[0].filters.some(f => f.manufacturerData), false);
+  assert.ok(bluefyLog.some(e => e.t === 'notice' && /manufacturerData/.test(e.msg)));
+  assert.equal(bluefyLog.some(e => e.retry), false);
+  const err = bluefyLog.find(e => e.t === 'error');
+  assert.equal(err.step, 'requestDevice');
+  assert.equal(err.code, 2);
+  assert.equal(err.message, '2');
+
+  const seen = [];
+  const chromeLog = [];
+  await assert.rejects(() => scan(e => chromeLog.push(e), {
+    bluetooth: true, secure: true, userAgent: 'Chrome',
+    bluetoothApi: {
+      requestDevice: async (opts) => {
+        seen.push(opts);
+        if (seen.length === 1) throw Object.assign(new Error('manufacturerData filter is not supported'), { name: 'TypeError' });
+        throw 2;
+      },
+    },
+  }, 's50'));
+  assert.equal(seen.length, 2);
+  assert.ok(seen[0].filters.some(f => f.manufacturerData));
+  assert.equal(seen[1].filters.some(f => f.manufacturerData), false);
+  assert.ok(chromeLog.some(e => e.retry === true));
+  assert.ok(chromeLog.some(e => e.t === 'error' && e.name === 'TypeError' && e.step === 'requestDevice'));
+});
+
+test('per-UUID discovery still runs when getPrimaryServices throws, and nothing is written', async () => {
+  const writes = [];
+  const log = [];
+  const session = await scan(e => log.push(e), {
+    bluetooth: true, secure: true, userAgent: 'Chrome',
+    bluetoothApi: {
+      requestDevice: async () => ({
+        name: '', id: 'blank', addEventListener() {},
+        gatt: {
+          connect: async () => ({
+            getPrimaryServices: async () => { throw fail('NetworkError', 'GATT Server is disconnected.'); },
+            getPrimaryService: async (uuid) => {
+              if (uuid !== '0000a201-0000-1000-8000-00805f9b34fb') throw fail('NotFoundError', 'no service');
+              return {
+                uuid,
+                getCharacteristics: async () => [{
+                  uuid: '00002b10-0000-1000-8000-00805f9b34fb',
+                  properties: { notify: true, write: true },
+                  writeValue: async () => { writes.push('write'); },
+                  writeValueWithoutResponse: async () => { writes.push('wwr'); },
+                  startNotifications: async () => {},
+                  addEventListener() {},
+                }],
+              };
+            },
+            disconnect() {},
+          }),
+          disconnect() { writes.push('disconnect'); },
+        },
+      }),
+    },
+  });
+  assert.ok(log.some(e => e.t === 'device' && e.name === '' && e.id === 'blank'));
+  assert.ok(log.some(e => e.t === 'error' && e.step === 'getPrimaryServices' && e.name === 'NetworkError'));
+  assert.ok(log.some(e => e.t === 'service-hit' && e.uuid === '0000a201-0000-1000-8000-00805f9b34fb'));
+  assert.ok(log.some(e => e.t === 'subscribed' && e.step === 'startNotifications'));
+  assert.deepEqual(writes, []);
   session.disconnect();
   assert.deepEqual(writes, ['disconnect']);
 });
