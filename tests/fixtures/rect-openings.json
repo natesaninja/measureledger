@@ -1,0 +1,212 @@
+{
+  "walls": [
+    {
+      "dimensions": [
+        4,
+        2.4,
+        0
+      ],
+      "transform": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        1.2,
+        0,
+        1
+      ],
+      "parentIdentifier": "liv"
+    },
+    {
+      "dimensions": [
+        3,
+        2.4,
+        0
+      ],
+      "transform": [
+        0,
+        0,
+        1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        -1,
+        0,
+        0,
+        0,
+        4,
+        1.2,
+        1.5,
+        1
+      ],
+      "parentIdentifier": "liv"
+    },
+    {
+      "dimensions": [
+        4,
+        2.4,
+        0
+      ],
+      "transform": [
+        -1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        -1,
+        0,
+        2,
+        1.2,
+        3,
+        1
+      ],
+      "parentIdentifier": "liv"
+    },
+    {
+      "dimensions": [
+        3,
+        2.4,
+        0
+      ],
+      "transform": [
+        0,
+        0,
+        -1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1.2,
+        1.5,
+        1
+      ],
+      "parentIdentifier": "liv"
+    }
+  ],
+  "doors": [
+    {
+      "category": {
+        "door": {
+          "isOpen": false
+        }
+      },
+      "dimensions": [
+        0.9,
+        2.1,
+        0.1
+      ],
+      "transform": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1.45,
+        1.05,
+        0,
+        1
+      ]
+    }
+  ],
+  "windows": [
+    {
+      "category": {
+        "window": {}
+      },
+      "dimensions": [
+        0.8,
+        1.2,
+        0.1
+      ],
+      "transform": [
+        0,
+        0,
+        1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        -1,
+        0,
+        0,
+        0,
+        4,
+        1.5,
+        0.8,
+        1
+      ]
+    }
+  ],
+  "objects": [
+    {
+      "category": {
+        "chair": {}
+      },
+      "dimensions": [
+        0.5,
+        0.8,
+        0.5
+      ],
+      "transform": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        1,
+        1
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "identifier": "liv",
+      "label": "livingRoom",
+      "story": 0,
+      "center": [
+        2,
+        0,
+        1.5
+      ]
+    }
+  ]
+}

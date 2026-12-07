@@ -1,0 +1,245 @@
+{
+  "walls": [
+    {
+      "dimensions": [
+        6.096,
+        2.4384,
+        0
+      ],
+      "transform": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        3.048,
+        1.2,
+        0,
+        1
+      ],
+      "identifier": "w0",
+      "parentIdentifier": "kit",
+      "story": 0
+    },
+    {
+      "dimensions": [
+        2.4384,
+        2.4384,
+        0
+      ],
+      "transform": [
+        0,
+        0,
+        1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        -1,
+        0,
+        0,
+        0,
+        6.096,
+        1.2,
+        1.2192,
+        1
+      ],
+      "identifier": "w1",
+      "parentIdentifier": "kit",
+      "story": 0
+    },
+    {
+      "dimensions": [
+        2.4384,
+        2.4384,
+        0
+      ],
+      "transform": [
+        -1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        -1,
+        0,
+        4.8768,
+        1.2,
+        2.4384,
+        1
+      ],
+      "identifier": "w2",
+      "parentIdentifier": "kit",
+      "story": 0
+    },
+    {
+      "dimensions": [
+        2.4384,
+        2.4384,
+        0
+      ],
+      "transform": [
+        0,
+        0,
+        1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        -1,
+        0,
+        0,
+        0,
+        3.6576,
+        1.2,
+        3.6576,
+        1
+      ],
+      "identifier": "w3",
+      "parentIdentifier": "kit",
+      "story": 0
+    },
+    {
+      "dimensions": [
+        3.6576,
+        2.4384,
+        0
+      ],
+      "transform": [
+        -1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        -1,
+        0,
+        1.8288,
+        1.2,
+        4.8768,
+        1
+      ],
+      "identifier": "w4",
+      "parentIdentifier": "kit",
+      "story": 0
+    },
+    {
+      "dimensions": [
+        4.8768,
+        2.4384,
+        0
+      ],
+      "transform": [
+        0,
+        0,
+        -1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1.2,
+        2.4384,
+        1
+      ],
+      "identifier": "w5",
+      "parentIdentifier": "kit",
+      "story": 0
+    }
+  ],
+  "doors": [],
+  "windows": [],
+  "openings": [],
+  "objects": [
+    {
+      "identifier": "pile",
+      "category": {
+        "storage": {}
+      },
+      "dimensions": [
+        0.8,
+        0.9,
+        0.5
+      ],
+      "transform": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        1,
+        1
+      ]
+    }
+  ],
+  "floors": [
+    {
+      "dimensions": [
+        6.096,
+        0,
+        4.8768
+      ],
+      "transform": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        3,
+        0,
+        2,
+        1
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "identifier": "kit",
+      "label": "kitchen",
+      "story": 0,
+      "center": [
+        2,
+        0,
+        2
+      ]
+    }
+  ]
+}
