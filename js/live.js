@@ -1,5 +1,5 @@
 /** Recent S50 shots. Stored in localStorage so a disconnect or reload keeps them. */
-import { formatArea, formatLength } from './units.js';
+import { formatArea, formatLength, formatVolume } from './units.js';
 
 export const LIVE_KEY = 'measureledger.live';
 export const LIVE_MAX = 100;
@@ -19,9 +19,9 @@ export function saveLive(state, storage = globalThis.localStorage) {
   storage?.setItem?.(LIVE_KEY, JSON.stringify({ readings: (state?.readings || []).slice(0, LIVE_MAX) }));
 }
 
-/** A decoded APP:DIST becomes one history row. A bad CRC, an unknown tag, or an empty value does not. */
+/** A decoded APP:DIST becomes one history row. A bad CRC, an unknown tag, a progress shot, or an empty value does not. */
 export function readingFromDecoded(decoded, meta = {}) {
-  if (!decoded || decoded.unknown || decoded.rejected || decoded.checksumOk === false) return null;
+  if (!decoded || decoded.unknown || decoded.rejected || decoded.progress || decoded.checksumOk === false) return null;
   if (decoded.value == null || !Number.isFinite(decoded.value)) return null;
   return {
     id: meta.id || `live_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
@@ -38,17 +38,28 @@ export function readingFromDecoded(decoded, meta = {}) {
     final: !!decoded.final,
     side1: decoded.side1 ?? null,
     side2: decoded.side2 ?? null,
+    side3: decoded.side3 ?? null,
     side1Counts: decoded.side1Counts ?? null,
     side2Counts: decoded.side2Counts ?? null,
+    side3Counts: decoded.side3Counts ?? null,
     perimeter: decoded.perimeter ?? null,
+    hyp: decoded.hyp ?? null,
+    leg: decoded.leg ?? null,
+    hypCounts: decoded.hypCounts ?? null,
+    legCounts: decoded.legCounts ?? null,
     text: decoded.text || '',
   };
 }
 
-/** One line for Live and the lab. Area is a single result: the area, both sides, and the perimeter. */
+/** One line for Live and the lab. Area, volume, and Pythagoras are each a single result. */
 export function formatLiveReading(row, unit = 'ftin', denom = 16) {
   if (!row || row.value == null) return { hero: '—', detail: '', line: '—' };
   const len = v => formatLength(v, unit, { denom });
+  if (row.progress && row.step && row.steps) {
+    const name = row.modeName === 'volume' ? 'Volume' : 'Pythagoras';
+    const line = `${name} ${row.step}/${row.steps}: ${len(row.distance ?? row.value)}`;
+    return { hero: line, detail: '', line };
+  }
   if (row.modeName && /^mode \d+$/.test(row.modeName)) {
     const hero = len(row.value);
     const line = `${row.modeName} · ${hero}`;
@@ -61,6 +72,17 @@ export function formatLiveReading(row, unit = 'ftin', denom = 16) {
     if (row.perimeter != null) bits.push(`perimeter ${len(row.perimeter)}`);
     const detail = bits.join(', ');
     return { hero: area, detail, line: detail ? `${area} (${detail})` : area };
+  }
+  if (row.kind === 'volume') {
+    const vol = formatVolume(row.value, unit);
+    const sides = [row.side1, row.side2, row.side3].filter(v => v != null).map(len);
+    const detail = sides.join(' × ');
+    return { hero: vol, detail, line: detail ? `${vol} (${detail})` : vol };
+  }
+  if (row.modeName === 'pythagoras' && row.hyp != null && row.leg != null) {
+    const hero = len(row.value);
+    const detail = `Pythagoras: hyp ${len(row.hyp)}, leg ${len(row.leg)}`;
+    return { hero, detail, line: `${hero} (${detail})` };
   }
   const line = len(row.value);
   return { hero: line, detail: '', line };
