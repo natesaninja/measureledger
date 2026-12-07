@@ -36,8 +36,11 @@ export function parseLength(input, defaultUnit = 'ft') {
 
 function gcd(a, b) { return b ? gcd(b, a % b) : a; }
 
-/** Format meters in a display unit: 'ftin' | 'ft' | 'in' | 'm' | 'cm' | 'mm'. denom = fraction precision for ftin/in. */
-export function formatLength(meters, unit = 'ftin', { denom = 16, digits } = {}) {
+/** Decimal feet always show this many places, including trailing zeros (4.100 ft), matching the S50 screen. */
+export const FT_DIGITS = 3;
+
+/** Format meters in a display unit: 'ftin' | 'ft' | 'in' | 'm' | 'cm' | 'mm'. denom = fraction precision for ftin/in. ftDigits overrides decimal feet only. */
+export function formatLength(meters, unit = 'ftin', { denom = 16, digits, ftDigits = FT_DIGITS } = {}) {
   if (meters == null || !isFinite(meters)) return '';
   const sign = meters < 0 ? '-' : ''; const a = Math.abs(meters);
   if (unit === 'ftin' || unit === 'in') {
@@ -50,7 +53,7 @@ export function formatLength(meters, unit = 'ftin', { denom = 16, digits } = {})
     if (unit === 'in') return `${sign}${inch}"`;
     return ft ? `${sign}${ft}' ${inch}"` : `${sign}${inch}"`;
   }
-  const d = digits ?? { ft: 2, m: 3, cm: 1, mm: 0, yd: 2 }[unit] ?? 2;
+  const d = digits ?? (unit === 'ft' ? ftDigits : { m: 3, cm: 1, mm: 0, yd: 2 }[unit] ?? 2);
   return `${sign}${(a / M_PER[unit]).toFixed(d)} ${unit}`;
 }
 
@@ -58,17 +61,21 @@ export function formatLength(meters, unit = 'ftin', { denom = 16, digits } = {})
 export const M2_PER = { m: 1, ft: M_PER.ft ** 2, cm: 1e-4, in: M_PER.in ** 2, mm: 1e-6, yd: M_PER.yd ** 2, ftin: M_PER.ft ** 2 };
 export const M3_PER = { m: 1, ft: M_PER.ft ** 3, cm: 1e-6, in: M_PER.in ** 3, mm: 1e-9, yd: M_PER.yd ** 3, ftin: M_PER.ft ** 3 };
 export function areaUnit(u) { return ['ftin', 'ft'].includes(u) ? 'ft' : u; }
-export function formatArea(m2, unit = 'ft') { const u = areaUnit(unit); return `${(m2 / M2_PER[u]).toFixed(2)} ${u}²`; }
-export function formatVolume(m3, unit = 'ft') { const u = areaUnit(unit); return `${(m3 / M3_PER[u]).toFixed(2)} ${u}³`; }
+function qtyDigits(unit, { digits, ftDigits = FT_DIGITS } = {}) {
+  if (digits != null) return digits;
+  return areaUnit(unit) === 'ft' ? ftDigits : 2;
+}
+export function formatArea(m2, unit = 'ft', opts) { const u = areaUnit(unit); return `${(m2 / M2_PER[u]).toFixed(qtyDigits(unit, opts))} ${u}²`; }
+export function formatVolume(m3, unit = 'ft', opts) { const u = areaUnit(unit); return `${(m3 / M3_PER[u]).toFixed(qtyDigits(unit, opts))} ${u}³`; }
 export function convert(value, from, to) { return value * M_PER[from] / M_PER[to]; }
 
 /** Format a measurement's canonical value by its kind. */
-export function formatValue(meas, unit) {
-  if (meas.kind === 'area') return formatArea(meas.value, unit);
-  if (meas.kind === 'volume') return formatVolume(meas.value, unit);
+export function formatValue(meas, unit, opts) {
+  if (meas.kind === 'area') return formatArea(meas.value, unit, opts);
+  if (meas.kind === 'volume') return formatVolume(meas.value, unit, opts);
   if (meas.kind === 'angle') return `${(+meas.value).toFixed(1)}°`;
   if (meas.kind === 'slope') return formatPitch(+meas.value);
-  return formatLength(meas.value, unit);
+  return formatLength(meas.value, unit, opts);
 }
 
 // ---------- Area / volume / angle / pitch parsing ----------

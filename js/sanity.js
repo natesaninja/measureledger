@@ -20,8 +20,8 @@ export function oppositeThreshold(a, b) {
   return Math.max(OPPOSITE_PERCENT * ref, OPPOSITE_ABS_M);
 }
 
-export function warnLength(meters, unit = 'ftin', denom = 16) {
-  const s = formatLength(meters, unit, { denom });
+export function warnLength(meters, unit = 'ftin', denom = 16, ftDigits = 3) {
+  const s = formatLength(meters, unit, { denom, ftDigits });
   if ((unit === 'ftin' || unit === 'in') && !s.includes("'")) return s.replace(/"$/, ' in');
   return s;
 }
@@ -39,12 +39,12 @@ function relDiff(computed, reported) {
 }
 
 /** Both walls of a pair. `format` turns the metre gap into the text the user sees. */
-export function oppositeWallWarning(a, b, { unit = 'ftin', denom = 16 } = {}) {
+export function oppositeWallWarning(a, b, { unit = 'ftin', denom = 16, ftDigits = 3 } = {}) {
   if (a == null || b == null || !Number.isFinite(a) || !Number.isFinite(b)) return null;
   const diff = Math.abs(a - b);
   const threshold = oppositeThreshold(a, b);
   if (diff <= threshold) return null;
-  return { code: 'opposite', diff, threshold, message: `Opposite walls differ by ${warnLength(diff, unit, denom)} — reshoot one?` };
+  return { code: 'opposite', diff, threshold, message: `Opposite walls differ by ${warnLength(diff, unit, denom, ftDigits)} — reshoot one?` };
 }
 
 /** Area L×W, volume L×W×H, Pythagoras sqrt(hyp²−leg²) against the meter's result. */
@@ -107,7 +107,7 @@ export function checkOutlier(value, recent, { sameSpot = false } = {}) {
 const PAIRS = [['length', 'lengthOpp'], ['width', 'widthOpp']];
 
 /** Warnings still worth showing. A checked step or session stays quiet. */
-export function roomWarnings(session, { unit = 'ftin', denom = 16 } = {}) {
+export function roomWarnings(session, { unit = 'ftin', denom = 16, ftDigits = 3 } = {}) {
   if (!session) return [];
   const steps = session.steps || [];
   const out = [];
@@ -115,7 +115,7 @@ export function roomWarnings(session, { unit = 'ftin', denom = 16 } = {}) {
     const a = steps.find(s => s.key === ka);
     const b = steps.find(s => s.key === kb);
     if (!a || !b || a.value == null || b.value == null || a.checked || b.checked) continue;
-    const w = oppositeWallWarning(a.value, b.value, { unit, denom });
+    const w = oppositeWallWarning(a.value, b.value, { unit, denom, ftDigits });
     if (w) out.push({ ...w, keys: [ka, kb] });
   }
   for (const s of steps) {

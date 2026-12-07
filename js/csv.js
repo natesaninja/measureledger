@@ -16,9 +16,10 @@ export function parseCSV(text) {
   return rows.filter(r => r.some(x => x.trim() !== ''));
 }
 export const CSV_COLS = ['id', 'label', 'value_display', 'value_m', 'kind', 'mode', 'unit', 'reference', 'tags', 'notes', 'favorite', 'source', 'createdAt', 'updatedAt'];
-export function toCSV(measurements, unit = 'ftin', bom = true) {
+export function toCSV(measurements, unit = 'ftin', bom = true, ftDigits) {
   const lines = [CSV_COLS.join(',')];
-  for (const m of measurements) lines.push([m.id, m.label, formatValue(m, unit), m.value, m.kind, m.mode, m.unit, m.reference, (m.tags || []).join(';'), m.notes, m.favorite ? 1 : 0, m.source, m.createdAt, m.updatedAt].map(csvEscape).join(','));
+  const opt = ftDigits == null ? undefined : { ftDigits };
+  for (const m of measurements) lines.push([m.id, m.label, formatValue(m, unit, opt), m.value, m.kind, m.mode, m.unit, m.reference, (m.tags || []).join(';'), m.notes, m.favorite ? 1 : 0, m.source, m.createdAt, m.updatedAt].map(csvEscape).join(','));
   return (bom ? '\uFEFF' : '') + lines.join('\r\n') + '\r\n';
 }
 /** Parse pasted text or CSV into draft measurements + errors. Never throws. */

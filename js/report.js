@@ -10,8 +10,9 @@ export async function viewReport(ctx, app, id, variant = 'standard') {
   const detailed = variant === 'detailed';
   const ms = ctx.measOf(id).sort((a, b) => (a.group || '').localeCompare(b.group || '') || a.measuredAt.localeCompare(b.measuredAt));
   const dual = ['m', 'cm', 'mm'].includes(ctx.unit()) ? 'ftin' : 'm';
-  const val = (m, u) => (m.value == null ? '' : formatValue(m, u));
-  const fv = (f) => f.value == null ? '—' : (typeof f.value === 'string' ? f.value : f.kind === 'number' ? (+f.value).toFixed(2).replace(/\.00$/, '') : f.kind === 'text' ? f.value : formatValue({ kind: f.kind, value: f.value }, ctx.unit()) + (f.kind !== 'slope' ? ` <span class="s">(${formatValue({ kind: f.kind, value: f.value }, dual)})</span>` : ''));
+  const opt = { denom: db.settings.denom, ftDigits: db.settings.ftDigits ?? 3 };
+  const val = (m, u) => (m.value == null ? '' : formatValue(m, u, opt));
+  const fv = (f) => f.value == null ? '—' : (typeof f.value === 'string' ? f.value : f.kind === 'number' ? (+f.value).toFixed(2).replace(/\.00$/, '') : f.kind === 'text' ? f.value : formatValue({ kind: f.kind, value: f.value }, ctx.unit(), opt) + (f.kind !== 'slope' ? ` <span class="s">(${formatValue({ kind: f.kind, value: f.value }, dual, opt)})</span>` : ''));
   const floors = [...new Set(db.rooms.filter(r => r.projectId === id).map(r => r.floor))];
   const { rooms, solved } = floorData(ctx, id, null);
   const totArea = solved.reduce((s, x) => s + x.area, 0), totNet = solved.reduce((s, x) => s + x.netWall, 0);
