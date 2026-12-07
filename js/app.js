@@ -159,7 +159,7 @@ function viewProject(id) {
   const nRooms = db.rooms.filter(r => r.projectId === id).length;
   app.innerHTML = `<div class="row"><h1>${esc(p.name)}</h1><button class="star fix ${p.favorite ? 'on' : ''}" id="pfav">★</button></div>
   ${p.description ? `<p class="s">${esc(p.description)}</p>` : ''}
-  <div class="row no-print"><button class="primary" id="add">＋ Add</button><button id="imp">Paste / CSV</button><button id="roomCap">Measure a room</button><button id="est">Materials</button><button id="more">Project ⋯</button></div>
+  <div class="row no-print"><button class="primary" id="add">＋ Add</button><button id="imp">Paste / CSV</button><button id="roomCap">Measure a room</button><button id="est">Materials</button><button id="pdf">PDF report</button><button id="more">Project ⋯</button></div>
   ${db.rooms.some(r => r.projectId === id && r.capture) ? `<p class="s">Captured rooms: ${db.rooms.filter(r => r.projectId === id && r.capture).map(r => `<a href="#/capture?room=${r.id}">${esc(r.name)}</a>`).join(' · ')}</p>` : ''}
   <nav class="tabs no-print">${[['m', `Readings (${all.length})`], ['plan', `Plan (${nRooms})`], ['ph', 'Photos & voice'], ['form', 'Form'], ['calc', 'Calcs']].map(([k, l]) => `<button class="chip ${k === tab ? 'primary' : ''}" data-tab="${k}">${l}</button>`).join('')}</nav>
   <div id="tabBody">${tab === 'm' ? `${filterBar(f, tags)}<div id="mlist"></div>` : ''}</div><button class="primary fab" id="fab" aria-label="Add measurement">＋</button>`;
@@ -167,6 +167,7 @@ function viewProject(id) {
   $('#add').onclick = $('#fab').onclick = () => editMeasurement(null, id);
   $('#roomCap').onclick = () => { location.hash = `#/capture?project=${id}`; };
   $('#est').onclick = () => { location.hash = `#/estimate/${id}`; };
+  $('#pdf').onclick = () => exportPdf(p);
   $('#imp').onclick = () => importDlg(id);
   $('#pfav').onclick = () => { p.favorite = !p.favorite; persist(); render(); };
   $('#more').onclick = () => projectMenu(p);
@@ -215,7 +216,7 @@ function seedFormLabels(p) {
 }
 async function projectMenu(p) {
   const r = await modal(p.name, `<div class="list" style="display:grid;gap:.5rem">
-   <button value="csv">Export CSV</button><button value="xlsx">Export Excel (.xlsx)</button><button value="report">Report / PDF (standard)</button><button value="reportd">Report / PDF (detailed)</button>
+   <button value="pdf">PDF report</button><button value="csv">Export CSV</button><button value="xlsx">Export Excel (.xlsx)</button><button value="report">Print report (standard)</button><button value="reportd">Print report (detailed)</button>
    <button value="plan">Room plan / floor plan</button><button value="share">Share / save project file (.json)</button>
    <button value="rename">Rename / edit</button><button value="arch">${p.archived ? 'Unarchive' : 'Archive'}</button><button value="del" class="danger">Delete project</button></div>`, []);
   if (!r) return; const a = r.action;
@@ -227,6 +228,7 @@ async function projectMenu(p) {
     download(`${slug(p.name)}_${stamp()}.csv`, toCSV(measOf(p.id), unit(), true, ftDigits(), estimates, walls), 'text/csv;charset=utf-8');
     log(db, 'export', 'project', p.id, 'Exported CSV', p.id); persist();
   }
+  if (a === 'pdf') exportPdf(p);
   if (a === 'report') location.hash = `#/report/${p.id}`;
   if (a === 'reportd') location.hash = `#/report/${p.id}/detailed`;
   if (a === 'plan') location.hash = `#/plan/${p.id}`;
@@ -277,6 +279,19 @@ async function exportXLSX(p) {
   }
   downloadBlob(`${slug(p.name)}_${stamp()}.xlsx`, new Blob([buildXLSX(sheets, { images })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   log(db, 'export', 'project', p.id, 'Exported XLSX', p.id); persist();
+}
+async function exportPdf(p) {
+  toast('Building the PDF…');
+  try {
+    const { exportProjectPdf } = await import('./pdf-report.js');
+    const res = await exportProjectPdf(ctx, p.id);
+    if (res.error === 'cancelled') return toast('Share cancelled.');
+    if (res.via === 'download' && res.blob) { downloadBlob(`${slug(p.name)}.pdf`, res.blob); toast('Download started. If no file appears, use the share sheet.'); }
+    else if (res.via === 'share') toast('Share sheet opened with the PDF.');
+    else if (res.via === 'tab') toast('Opened the PDF. Save it from there.');
+    else toast('Could not share the PDF.');
+    log(db, 'export', 'project', p.id, 'Exported PDF report', p.id); persist();
+  } catch (e) { console.error(e); toast('Could not build the PDF'); }
 }
 async function shareProject(p) {
   const data = { app: 'MeasureLedger', kind: 'project', exportedAt: now(), schemaVersion: SCHEMA_VERSION, project: p, measurements: measOf(p.id), rooms: db.rooms.filter(r => r.projectId === p.id), calcs: db.calcs.filter(c => c.projectId === p.id) };
@@ -1179,6 +1194,7 @@ function viewEstimate(projectId) {
    <p><label><input id="eCeil" type="checkbox"> Paint the ceiling</label></p>
    <p><label><input id="eDwCeil" type="checkbox"> Drywall the ceiling</label></p>
    <div id="estOut"></div>
+   <label><input id="eSaveGrok" type="checkbox"> Save the Grok reply with this estimate</label>
    <button class="primary" id="estSave">Save to project</button>
    <h2>Ask Grok</h2>
    <label>Question (optional)</label><textarea id="eQ" placeholder="What else do I need to tile this bathroom?"></textarea>
@@ -1233,13 +1249,17 @@ function viewEstimate(projectId) {
   $('#estRoom').onchange = applyRoom;
   app.querySelectorAll('input, select').forEach(el => { if (el.id !== 'estRoom') el.addEventListener('input', draw); el.addEventListener('change', draw); });
   draw();
-  $('#estSave').onclick = () => {
+  let lastGrok = '';
+  $('#estSave').onclick = async () => {
     const est = draw();
     const name = rooms.find(r => r.id === $('#estRoom').value)?.name || 'Room';
     const result = `Paint ${est.paint.gallons.toFixed(3)} gal · Drywall ${est.drywall.sheets} sheets · Flooring ${formatArea(est.flooring.withWasteM2, unit(), disp())} · Trim ${fl(est.trim.linearM)}`;
+    const { estimateDetail } = await import('./pdf-report.js');
+    const keepGrok = $('#eSaveGrok')?.checked && lastGrok;
     db.calcs.push({
-      id: uid('c'), projectId, type: 'estimate', title: `Materials · ${name}`,
+      id: uid('c'), projectId, type: 'estimate', title: `Materials · ${name}`, roomId: $('#estRoom').value || null,
       inputs: { size: `${fl(est.geometry.lengthM)} × ${fl(est.geometry.widthM)} × ${fl(est.geometry.heightM)}`, doors: String(est.geometry.doors.length), windows: String(est.geometry.windows.length), coats: String(est.paint.coats), coverage: String(est.paint.coverageSqFtPerGal) },
+      detail: estimateDetail(est), ...(keepGrok ? { grok: lastGrok } : {}),
       result, at: now(),
     });
     log(db, 'create', 'project', projectId, `Saved materials estimate for ${name}`, projectId);
@@ -1251,8 +1271,9 @@ function viewEstimate(projectId) {
     reply.innerHTML = '<p class="s">Asking…</p>';
     const res = await askGrok({ key: loadGrokKey(), brief: grokBrief(draw()), question: $('#eQ').value });
     btn.disabled = !loadGrokKey();
+    if (res.ok) lastGrok = res.text;
     reply.innerHTML = res.ok
-      ? `<div class="card"><p>${esc(res.text).replace(/\n/g, '<br>')}</p><p class="s">Grok's suggestion, check before buying.</p></div>`
+      ? `<div class="card"><p>${esc(res.text).replace(/\n/g, '<br>')}</p><p class="s">Grok's suggestion, check before buying. It is left off the PDF unless you save it with the estimate.</p></div>`
       : `<p class="s bad">${esc(res.error)}</p>`;
   };
 }
@@ -1266,6 +1287,13 @@ function viewSettings() {
    <label>Decimal feet</label><select id="ftDigits">${[1, 2, 3, 4].map(d => `<option value="${d}" ${d === (s.ftDigits ?? 3) ? 'selected' : ''}>${d} places</option>`).join('')}</select>
    <label>Shots per reading</label><select id="shots">${[1, 2, 3].map(n => `<option value="${n}" ${n === shotsPer() ? 'selected' : ''}>${n}</option>`).join('')}</select>
    <p class="s">2 or 3 plain distance shots are averaged. Three shots with one apart save the median, and you can drop that shot. A spread wider than 0.5% or 1/4 in (6 mm) warns first. Area, volume, and Pythagoras stay one shot.</p></div>
+  <h2>Report branding</h2><div class="card">
+   <label>Name</label><input id="brName" value="${esc(s.report?.name || '')}">
+   <label>Company</label><input id="brCo" value="${esc(s.report?.company || '')}">
+   <label>Phone</label><input id="brPhone" value="${esc(s.report?.phone || '')}">
+   <label>PDF page size</label><select id="brPage"><option value="letter" ${(s.report?.page || 'letter') === 'letter' ? 'selected' : ''}>Letter</option><option value="a4" ${s.report?.page === 'a4' ? 'selected' : ''}>A4</option></select>
+   <div class="row"><label class="btn" style="margin:0;color:var(--fg)">Logo<input id="brLogo" type="file" accept="image/*" hidden></label><button type="button" id="brLogoClear">Remove logo</button></div>
+   <p class="s">Shown on the PDF cover. Stored on this device only. The logo is downscaled.</p></div>
   <h2>Backup</h2><div class="card row"><button id="bk" class="primary">Export full backup (.json)</button><label class="btn" style="margin:0;color:var(--fg)">Restore / import file…<input type="file" id="rs" accept=".json,application/json" hidden></label></div>
   <p class="s">Restore accepts a full backup (replaces all data, after confirm) or a shared project file (added as a new project). Data lives only in this browser (${(bytes / 1024).toFixed(1)} KB) — export backups regularly.</p>
   <p class="s">Last backup: ${s.lastBackupAt ? new Date(s.lastBackupAt).toLocaleString() : 'never'} · backups include photos and voice notes.</p>
@@ -1283,6 +1311,22 @@ function viewSettings() {
   $('#denom').onchange = e => setS('denom', +e.target.value);
   $('#ftDigits').onchange = e => setS('ftDigits', +e.target.value);
   $('#shots').onchange = e => setS('shots', shotsSetting(e.target.value));
+  const setReport = (k, v) => { s.report = { ...(s.report || {}), [k]: v }; persist(); };
+  $('#brName').onchange = e => setReport('name', e.target.value.trim());
+  $('#brCo').onchange = e => setReport('company', e.target.value.trim());
+  $('#brPhone').onchange = e => setReport('phone', e.target.value.trim());
+  $('#brPage').onchange = e => setReport('page', e.target.value === 'a4' ? 'a4' : 'letter');
+  $('#brLogoClear').onclick = () => { setReport('logo', null); toast('Logo removed'); };
+  $('#brLogo').onchange = async e => {
+    const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
+    try {
+      const { downscaleImage } = await import('./media.js');
+      const shot = await downscaleImage(file, 480, 0.8);
+      if (!shot?.blob || shot.blob.size > 120000) return toast('Use a smaller logo');
+      const dataUrl = await new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(shot.blob); });
+      setReport('logo', dataUrl); toast('Logo saved on this device');
+    } catch { toast('Could not read that logo'); }
+  };
   $('#grokSave').onclick = () => { saveGrokKey($('#grokKey').value); $('#grokKey').value = ''; toast('Key saved on this device'); render(); };
   $('#grokClear').onclick = () => { clearGrokKey(); toast('Key cleared'); render(); };
   $('#bk').onclick = async () => {
