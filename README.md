@@ -60,6 +60,7 @@ The Bluetooth screen when the API is missing. Bluefy on iOS, or Chrome or Edge o
 
 - `.xlsx` from a small offline writer (Measurements, Rooms, Walls, Form, Calculations).
 - CSV, a shareable project file, and a print report (standard or detailed) with dual units, the plan, annotated photos, the form, and history.
+- PDF report, built on the phone: cover with optional name, company, phone, and logo from Settings, a to-scale plan and wall table for each sketched or imported room, flattened photos, and the materials estimate. A saved Grok reply is included only when it was saved with that estimate. Letter by default, A4 in Settings. Share the file, or open it when a download is not available.
 - Full JSON backup, including photos and voice notes. A reminder appears after 7 days.
 
 **Live and guided room capture** (`#/live`, `#/capture`)
@@ -123,7 +124,7 @@ Opening `index.html` via `file://` will not work. ES modules and the service wor
 
 Push to a repository, then Settings → Pages → deploy from branch `main`, folder `/`. Paths are relative, so the app works under `/<repo>/`. Serve it with https if a phone should use Bluetooth; an `http://192.168…` address is not a secure context.
 
-On every release, bump `APP_VERSION` in `js/version.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.18`, derived from that constant. Decimal feet show three places, including trailing zeros (`4.100 ft`), the same way the S50 screen does. Feet-and-inches and metric lengths are unchanged. DXF coordinates stay at full precision.
+On every release, bump `APP_VERSION` in `js/version.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.19`, derived from that constant. Decimal feet show three places, including trailing zeros (`4.100 ft`), the same way the S50 screen does. Feet-and-inches and metric lengths are unchanged. DXF coordinates stay at full precision.
 
 ## Releases
 
