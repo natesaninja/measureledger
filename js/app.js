@@ -433,10 +433,17 @@ function viewBLE() {
   if (!avail.supported) { app.innerHTML = `<h1>Bluetooth</h1>${bleHelp(avail)}`; return; }
   const logs = [];
   app.innerHTML = `<h1>Bluetooth lab</h1>
-   <div class="card"><p>The Mileseey S50 uses the encrypted Smart Life (Tuya) Bluetooth link. This page can select the meter and list its services. It does not pair the meter — on some Mileseey models the first pairing is permanent and Smart Life will refuse the laser afterward — and it cannot yet save distances from those encrypted frames.</p>
+   <div class="card"><p>The Mileseey S50 is a serial Bluetooth meter. It advertises as S50_…, notifies measurements on FFF1, and a read of FFF2 returns the firmware version. The other service, F000FFC0, is Texas Instruments firmware update and is never written. This page does not send a start command on its own.</p>
    <ol>${S50_FIND_TIPS.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
-   <p class="s"><a href="#/">Enter readings by hand</a> anytime. That does not use Bluetooth.</p></div>
+   <p class="s">Stay connected and press the measure button on the meter. A decoded reading can be saved into a project. Unknown frames stay in the log. <a href="#/">Enter readings by hand</a> anytime.</p></div>
    <div id="bBanner" class="card banner" hidden role="alert"></div>
+   <div id="bLive" class="card" hidden>
+    <p class="s">Latest decoded FFF1 reading</p>
+    <p id="bLiveText" class="out"></p>
+    <label>Project</label><select id="bProj">${db.projects.filter(p => !p.archived).map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('') || '<option value="">No project yet</option>'}</select>
+    <label>Label</label><input id="bLabel" value="S50">
+    <button class="primary" id="bKeep">Save to project</button>
+   </div>
    <div class="row"><button class="primary" id="bFind">Find my S50…</button><button id="bAll">Show all devices…</button><button id="bStop" disabled>Disconnect</button></div>
    <div class="row"><button id="bCopy">Copy log</button><button id="bShare">Share log</button><button id="bSave">Download log</button><button class="chip" id="bCompact" aria-pressed="true">Compact</button></div>
    <pre id="bLog" class="log" aria-live="polite"></pre>
@@ -452,7 +459,15 @@ function viewBLE() {
     if (e.t === 'disconnected') { $('#bStop').disabled = true; showBleBanner(e.msg, 'warn'); }
     else if (e.t === 'notice') showBleBanner(e.msg, 'info');
     else if (e.t === 'error') showBleBanner(e.msg, 'error');
+    else if (e.t === 'notify' && e.decoded?.value != null) {
+      lastReading = e;
+      $('#bLive').hidden = false;
+      const shown = e.decoded.kind === 'length' ? formatLength(e.decoded.value, unit(), { denom: db.settings.denom }) : e.decoded.text;
+      const check = e.decoded.checksum ? (e.decoded.checksumOk ? '' : ' · checksum mismatch') : '';
+      $('#bLiveText').textContent = `${shown}${check}`;
+    }
   };
+  let lastReading = null;
   const start = mode => async () => {
     const mine = ++attempt; const btns = [$('#bFind'), $('#bAll')];
     btns.forEach(b => { if (b) b.disabled = true; });
@@ -464,11 +479,21 @@ function viewBLE() {
       $('#bStop').disabled = false;
       const name = sess.device?.name || 'the device';
       const prior = $('#bBanner').hidden ? '' : $('#bBanner').textContent;
-      showBleBanner([`Connected to ${name}. Raw notifications appear below. This lab does not pair the meter and does not save readings yet.`, prior].filter(Boolean).join('\n'), 'info');
+      showBleBanner([`Connected to ${name}. Press measure on the meter. FFF1 notifications are logged below.`, prior].filter(Boolean).join('\n'), 'info');
     } catch (e) {
       if (!e.bleLogged) L(bleErrorRecord(e, e.step || 'scan', sess?.device));
       $('#bStop').disabled = true;
     } finally { btns.forEach(b => { if (b) b.disabled = false; }); }
+  };
+  $('#bKeep').onclick = () => {
+    const pid = $('#bProj').value;
+    if (!pid) { toast('Create a project first.'); return; }
+    const d = lastReading?.decoded;
+    if (!d) { toast('No decoded reading yet. Press measure on the meter.'); return; }
+    const n = newMeasurement({ projectId: pid, label: $('#bLabel').value.trim() || 'S50', value: d.value, kind: d.kind, unit: d.kind === 'length' ? 'm' : d.unit, original: d.text, source: 'ble', mode: d.kind === 'length' ? 'distance' : d.kind, device: { model: 'S50', name: sess?.device?.name || '', id: sess?.device?.id || '', raw: lastReading.hex } });
+    db.measurements.push(n);
+    log(db, 'create', 'measurement', n.id, `S50 "${n.label}" ${d.text}`, pid);
+    touch(pid); persist(); toast('Saved to project');
   };
   $('#bFind').onclick = start('s50');
   $('#bAll').onclick = start('all');

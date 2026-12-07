@@ -1,51 +1,41 @@
 # Bluetooth and the Mileseey S50
 
-The S50 is a Smart Life generation Mileseey laser (the same generation as the D5T, D9 Pro, and DP20 Pro). It does not use the older open serial protocol. It talks only to the app that holds its pairing key, and the measurement frames are encrypted.
+Nathan's meter is a plain serial device, not a Smart Life / Tuya meter. Smart Life refuses to pair with it. Two Bluefy sessions on the unit named `S50_M54585` (four connects in the second session) show the same GATT layout every time.
 
-Sources for that, none of which were re-checked against a physical S50 in this repo:
+| UUID | Role |
+|---|---|
+| Name `S50_` plus a serial | Advertised name after connect, for example `S50_M54585` |
+| `0000FFF0-0000-1000-8000-00805F9B34FB` | Serial service |
+| `FFF1` | Notify only. One 20-byte `APP:DIST` frame per press of the measure button. No start command. |
+| `FFF2` | Read, write, write without response. A read returns ASCII `V9.0.1` (hex `56 39 2e 30 2e 31`), the firmware version. |
+| `F000FFC0-0451-4000-B000-000000000000` | Texas Instruments OAD firmware-update service. Characteristics FFC1 and FFC2 are write and notify. This service is never read, never subscribed, and never written. A write here can brick the meter. |
 
-- ImageMeter's notes on [Mileseey lasers of the Smart Life generation](https://www.imagemeter.com/manual/bluetooth/mileseey-tuya/) and its [supported-device table](https://www.imagemeter.com/manual/bluetooth/devices/) (S50 is listed with the Tuya note).
-- Tuya's own GATT layout for the current SDK: service `FD50`, write `00000001-0000-1001-8001-00805F9B07D0`, notify `00000002-0000-1001-8001-00805F9B07D0`, optional read `00000003-…07D0`. See the [TuyaOS BLE porting guide](https://developer.tuya.com/en/docs/iot-device-dev/Porting-Guide-BLE?id=Kam0xjtz4n6e0).
-- The older Smart Life layout used by a lot of Tuya BLE devices and by `ha_tuya_ble`: service `0000a201-0000-1000-8000-00805f9b34fb`, notify `00002b10-0000-1000-8000-00805f9b34fb`, write `00002b11-0000-1000-8000-00805f9b34fb`.
-- FCC ID [2AEOGS50](https://fccid.io/2AEOGS50): "Laser Distance Meter with BLE", 2402–2480 MHz. The filing does not publish GATT UUIDs.
+Bluefy prints short UUIDs (`FFF0`, `FFF1`). Those are the 16-bit codes on the Bluetooth base UUID.
 
-Which of the two Tuya layouts a given S50 exposes was **not** confirmed on hardware here. `js/ble.js` requests both service UUIDs so Web Bluetooth will actually return whichever one the meter has.
+An earlier note, from ImageMeter's [Smart Life write-up](https://www.imagemeter.com/manual/bluetooth/mileseey-tuya/), grouped the S50 with encrypted Tuya models and marked it untested. The GATT log contradicts that for this hardware. FCC ID [2AEOGS50](https://fccid.io/2AEOGS50) confirms BLE at 2402–2480 MHz and does not publish UUIDs.
+
+## Frame
+
+Six presses produced six 20-byte notifications, with no write to FFF2. Bytes 0–7 are ASCII `APP:DIST`. Bytes 8–9 are `08 00` (length 8, little-endian). Bytes 10–13 are a little-endian count: 25620, 25900, 26430, 26620, 29200, 34980. Bytes 14–15 are `00 00`. Bytes 16–17 are `80 00` on every shot. Bytes 18–19 are CRC-16/XMODEM (poly `0x1021`, init 0, not reflected) of bytes 0–17, stored little-endian. That check matches all six frames. CCITT-FALSE, MODBUS, ARC, KERMIT, X.25, and a plain sum do not. A frame is still decoded when the checksum does not match.
+
+`S50_DIST_SCALE_M` is `0.0001`, so those counts are 2.562 m through 3.498 m (0.1 mm per count). The scale is not yet confirmed against the meter's display. Change that one constant if the meter's display disagrees. The lab shows the reading in the unit selected in the app. Any other `APP:*` tag is logged as unknown and is not saved.
+
+`writeFff2` still refuses every characteristic except FFF2, and the page does not call it. The OAD service is never written.
 
 ## What the app does
 
-`js/ble.js` exports:
+- Find my S50 filters, as separate OR entries: service FFF0, name prefix `S50_`, plus `S50`, `Mileseey`, and `MS`. `optionalServices` includes FFF0 so Chrome will return that service. Bluefy still skips `manufacturerData`. Show all devices remains.
+- `getPrimaryServices()` is the only discovery call. The lab does not call `getPrimaryService` for UUIDs the meter did not return. Those calls were the code-2 lines in the earlier log.
+- FFF1 is subscribed. Each notification is logged as hex and ASCII. `APP:DIST` becomes a length in metres (`count * S50_DIST_SCALE_M`) and can be saved into a project. Other `APP:*` tags are logged as unknown. `V9.0.1` is not a distance.
+- FFF2 is read and not written.
+- The OAD service is listed and then skipped. No read, no notify subscription, no write.
 
-- `bleAvailability()` — feature detection. It is supported only when `navigator.bluetooth.requestDevice` exists and the page is a secure context (`https` or `localhost`). The user agent is not consulted. Bluefy on an iPhone reports an iPhone user agent and still provides the API, so it is allowed through. Safari, Chrome, and Firefox on iOS, and Firefox on desktop, do not provide the API, and the projects screen, Settings, and `#/ble` say so.
-- `explainBleError()` — maps the chooser being closed, Bluetooth off or missing, a lost user gesture, a non-secure page, and GATT `NetworkError` / `InvalidStateError` to a sentence. Bluefy rejects a cancelled chooser with the number `2` rather than a `NotFoundError` (the same check the Joy-Con Web Bluetooth demo uses). The sentence says that, and the log still stores the raw name, message, and code.
-- `deviceRequestOptions({ mode })` — `all` is `{ acceptAllDevices: true, optionalServices }`. `s50` is an OR of separate filters: service `a201`, service `fd50`, and name prefixes `Mileseey` / `S50` / `MS` (plus the other casings, because `namePrefix` is case-sensitive). On Chrome and Edge a further filter matches Tuya company id `0x07D0`. One filter object is an AND, so those fields are not combined. `optionalServices` is always the full candidate list, because a device that matched only a name still has to grant the GATT services.
-- `scan(log, env, mode)` — must be called directly from the tap that opens the chooser. An `await import()` before `requestDevice()` drops the user-gesture token and Chrome rejects the chooser. The module is imported with the app for that reason.
+## How to test
 
-`scan` logs each step that succeeds (device chosen, with name and id, GATT connected, `getPrimaryServices` result, then every service with its characteristics and properties). It also calls `getPrimaryService(uuid)` for every requested UUID that the bulk list did not already return, and logs each hit or miss on its own. Read and subscribe failures are logged with the step name and the raw error. It **never writes** a pairing or session command.
+1. Turn the S50 on and wait for the Bluetooth icon.
+2. Open the lab in Bluefy. Find my S50, or Show all devices if the short list is empty.
+3. Leave the page open and press measure. The reading should appear without a start command.
+4. Compare it with the display. If the scale is wrong, only `S50_DIST_SCALE_M` needs to change.
+5. Save it into a project. Copy or Share the log. Bluefy ignores Download.
 
-Bluefy and `manufacturerData`: two independent reports (the Joy-Con demo, and SmartParks' BLE settings app) say a `manufacturerData` filter matches nothing in Bluefy, and putting it in the same filter as a name hides devices that the name would have matched. Find my S50 therefore omits that filter when the user agent contains `Bluefy`. Chrome and Edge keep it. If some other browser throws a `TypeError` / `NotSupportedError` that mentions the filter, the lab logs that error and retries once without `manufacturerData`. A cancelled chooser (including Bluefy's `2`) is not retried.
-
-That write is deliberate. ImageMeter documents that the first app to pair one of these lasers stores a six-character key on the meter, and that on at least the D5, D5T, and D9 Pro the laser will not go back to Smart Life afterward. The S50 is the same generation. Pairing it from an untested client could lock Nathan's meter to this browser.
-
-`guessDecodes()` (ASCII number, float32 LE, uint16/uint32 LE millimetres) only helps if a payload is plaintext. Tuya frames are AES-encrypted with a key derived from that pairing key. A guessed number in the log is not a distance.
-
-## Using the lab
-
-1. Close Smart Life. The meter accepts one connection; a second one fails or stays silent.
-2. Turn the S50 on and make sure its Bluetooth icon is showing.
-3. Open MeasureLedger in Chrome or Edge (Android, Windows, macOS, ChromeOS) or in Bluefy on iOS. The page must be `https` or `localhost`.
-4. More → Bluetooth lab → **Find my S50**. The short list is Tuya services and the name prefixes above. **Show all devices** is the wide list.
-5. In Bluefy the rows are often unnamed. Open the chooser once with the meter off and once with it on. The row that appears only when the meter is on is the S50.
-6. Take a known distance. Copy, share, or download the log. Bluefy ignores the download link, so use Copy or Share there; Download on that browser shows the log in a text box instead. Compact view hides the long service-UUID list. Every failure line has `step`, `name`, `message`, and `code`. A Tuya service UUID in the log confirms the transport. The hex that follows is still encrypted.
-
-Hand entry, paste, and CSV import do not use Bluetooth. They stay available when the API is missing.
-
-## Reconnection
-
-There is no automatic reconnect loop. A drop is announced in the lab (the meter, or Smart Life taking the only connection, is the usual cause). Scan & connect starts a new session. Disconnect calls `gatt.disconnect()`.
-
-## What is still unproven without an S50
-
-- Which transport UUID this hardware advertises (`a201` or `fd50`).
-- The advertised local name.
-- The exact frame layout inside the encrypted payload, and whether a distance can be recovered without the Smart Life key.
-- Whether this S50 firmware accepts an unpair command. Do not experiment with pairing on the only meter.
+Hand entry, paste, and CSV import do not use Bluetooth.

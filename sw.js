@@ -1,5 +1,5 @@
 // Bump CACHE on every release so clients pick up new assets.
-const CACHE = 'measureledger-v0.2.3';
+const CACHE = 'measureledger-v0.2.5';
 const ASSETS = ['./', './index.html', './css/app.css', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
   './js/app.js', './js/units.js', './js/calc.js', './js/csv.js', './js/model.js', './js/store.js', './js/templates.js',
   './js/media.js', './js/forms.js', './js/ble.js', './js/photos.js', './js/sketch.js', './js/sketch-geom.js', './js/dxf.js', './js/xlsx.js', './js/report.js'];
