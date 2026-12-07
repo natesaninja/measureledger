@@ -1,6 +1,6 @@
 # Screens
 
-Hash-routed single page. The top bar has Projects · Search · Compare · Calc · More, plus a units chip that cycles ft-in → dec ft → in → m → cm → mm. Heavy modules (sketch, photos, report, xlsx, ble) are loaded with `import()` only when needed. All of them are precached for offline use.
+Hash-routed single page. The top bar has Projects · Search · Compare · Calc · More, plus a units chip that cycles ft-in → dec ft → in → m → cm → mm. Heavy modules (sketch, photos, report, xlsx) are loaded with `import()` only when needed. `js/ble.js` is loaded with the app so Scan & connect can call `requestDevice()` inside the tap. All of them are precached for offline use.
 
 | Route | Screen | Status |
 |---|---|---|
@@ -13,6 +13,6 @@ Hash-routed single page. The top bar has Projects · Search · Compare · Calc �
 | `#/compare` | **Compare**: labels used more than once → table across projects and dates with Δ vs previous and Δ vs first, plus range and spread | ✅ |
 | `#/calc` | **Calculators**: roof pitch/rafter, earthworks (grid or average depth, swell), area, volume, Pythagorean, squareness, slope, flooring, drywall, posts, cut list; "Save to project" | ✅ |
 | `#/report/:id[/detailed]` | **Report**: standard (summary, form, dual-unit readings, plans, calcs) or detailed (+ wall/opening tables, annotated photos, voice note list, change history) → Print / Save PDF | ✅ |
-| `#/settings` | **More**: theme, units, precision, backup (with media)/restore, last backup date, audit, compare, Bluetooth lab | ✅ |
-| `#/ble` | **Bluetooth lab** (experimental, Chrome/Android/desktop only, hidden on iOS) | 🧪 |
+| `#/settings` | **More**: theme, units, precision, backup (with media)/restore, last backup date, audit, compare, Bluetooth. If Web Bluetooth is missing, the reason and what to use instead are shown here | ✅ |
+| `#/ble` | **Bluetooth lab**, or a full explanation when `navigator.bluetooth` is missing (iOS browsers, Firefox) or the page is not a secure context | 🧪 |
 | `#/audit` | **Audit trail** | ✅ |

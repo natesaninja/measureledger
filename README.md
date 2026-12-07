@@ -1,91 +1,158 @@
 # MeasureLedger
 
-Offline-first PWA companion for the **Mileseey S50** laser distance meter. The Smart Life app captures; MeasureLedger organizes measurements into jobs, converts units, runs job-site calculators, and exports clean reports.
+Offline-first PWA for job-site measuring with a **Mileseey S50** laser distance meter. Smart Life can capture a distance; MeasureLedger keeps the job: projects, units, plans, photos, calculators, and reports. Readings can be typed, pasted, or imported from CSV with no Bluetooth at all.
 
-Vanilla JS, no framework, no build step — same stack as Iron Ledger and MacroLedger.
+The S50's own link is encrypted Smart Life / Tuya Bluetooth. On a browser that implements Web Bluetooth, a lab page can select the meter and log GATT traffic. It does not pair the laser, and it does not yet turn those frames into saved readings. iPhone and iPad browsers other than [Bluefy](https://apps.apple.com/us/app/bluefy-web-ble-browser/id1492822055) cannot open that link at all. Details below and in [docs/BLUETOOTH.md](docs/BLUETOOTH.md).
+
+Vanilla JS, no framework, no build step.
+
+## Screenshots
+
+Captured in Chrome 157 on Linux, where `navigator.bluetooth` is undefined. That is the same condition as Safari, Chrome, and Firefox on iPhone and iPad, and as Firefox on desktop. The kitchen job was created in the app and the two values were typed into the measurement dialog.
+
+The projects screen says why the meter cannot connect. Dismiss hides that note for the session. The backup reminder is showing because nothing has been exported yet.
+
+![Projects with the Bluetooth notice](docs/screenshots/bluetooth-banner.png)
+
+![Project list after dismissing the notice](docs/screenshots/projects.png)
+
+Length was entered as `12' 6 1/2"`. Width was entered as `3.82 m` and is shown in the default ft-in display (12' 6 3/8"). Paste / CSV is on the same screen and does not use Bluetooth.
+
+![Project readings](docs/screenshots/project.png)
+
+Roof pitch, `6/12` over a 12 ft run.
+
+![Calculators](docs/screenshots/calculators.png)
+
+The Bluetooth screen when the API is missing. Bluefy on iOS, or Chrome or Edge on Android and desktop, are the way to the lab. This machine's Chrome has no Web Bluetooth API, so the scan button is not shown here.
+
+![Web Bluetooth unavailable](docs/screenshots/bluetooth-unsupported.png)
 
 ## Features
-**Projects & readings**
-- Projects: blank or from templates (room, exterior wall, deck/posts, vehicle clearance, cabinet fit, plumbing runs, fence, laminate flooring); rename, favorite, archive, delete with confirm
-- Measurements: value, kind (length/area/volume/angle/**slope**), S50 mode (incl. pitch), reference edge, room/group, tags, notes, timestamp, favorite, source
-- Parsing for every kind:
-  - lengths: `12' 6 1/2"`, `12.54 ft`, `3.82 m`, `382 cm`
-  - areas: `120 sq ft`, `12 m²`, `12' x 10'`
-  - volumes: `3 cu yd`, `500 L`, `2m x 3m x 0.5m`
-  - angles/pitch: `30°`, `6/12`, `50%`, `4' / 12'`
-- Display in ft-in (1/2–1/32"), decimal ft, in, m, cm, mm
-- Import from pasted notes or CSV with a preview; search and filter by text/tag/mode/date; **compare** the same label across rooms, projects and time with differences
+
+**Projects and readings**
+
+- Projects from scratch or from a template (room, exterior wall, deck, vehicle clearance, cabinet, plumbing, fence, laminate). Rename, favorite, archive, delete.
+- Measurements: value, kind (length, area, volume, angle, slope), S50 mode, reference edge, room, tags, notes, time, source.
+- Parsing: `12' 6 1/2"`, `12.54 ft`, `3.82 m`, `120 sq ft`, `12' x 10'`, `3 cu yd`, `6/12`, `30°`, `50%`.
+- Display in ft-in (1/2–1/32"), decimal feet, inches, m, cm, mm.
+- Paste or CSV import with a preview. Search and filter. Compare one label across rooms, projects, and time.
 
 **Plans** (`#/plan/:id`)
-- SVG room sketch: draw wall by wall, or start from a rectangle; multiple rooms and floors
-- Assign readings to walls and the plan rescales to true dimensions. Walls without a reading are adjusted so the room closes; any closure gap is reported
-- Automatic area, perimeter, volume, gross/net wall (paint) area. Doors/windows/openings on walls are subtracted
-- Squareness from diagonals; measured diagonal checks
-- Export SVG, PNG, **DXF** 2D or 3D-extruded walls, and Moasure-style **points CSV**
 
-**Photos & voice**
-- Photos from the camera or files, downscaled and stored in IndexedDB, attached to a project or a reading
-- Annotator: arrows, lines, boxes, text, and **pins that show a saved reading's live value**; export annotated JPG
-- Voice notes via MediaRecorder, stored in IndexedDB
+- SVG sketch, wall by wall or from a rectangle. Several rooms and floors.
+- Assign a reading to a wall and the plan uses that length. Unmeasured walls are adjusted so a closed room closes, and the gap is shown.
+- Area, perimeter, volume, gross and net wall area. Openings are subtracted.
+- Squareness from diagonals. Export SVG, PNG, DXF (2D or extruded), and a points CSV.
 
-**Calculators**: roof pitch (x/12, °, %, rafter length), earthworks/excavation (grid or average depth, swell), area, volume, Pythagorean, squareness, slope, flooring boxes, drywall sheets, posts, cut list. Results can be saved to a project.
+**Photos and voice**
 
-**Job forms**: each template has a form whose fields fill from readings with matching labels, plus derived values and manual overrides. Included in reports and XLSX.
+- Camera or file photos, downscaled, stored in IndexedDB, attached to a project or a reading.
+- Annotator: arrows, lines, boxes, text, and pins that show a saved reading. Export an annotated JPEG.
+- Voice notes through MediaRecorder.
 
-**Export & backup**
-- **Real .xlsx** with a built-in, dependency-free writer that works offline (Measurements, Rooms, Walls, Form, Calculations sheets)
-- CSV (UTF-8 BOM), shareable project file
-- Standard and detailed print/PDF reports with dual units, plans, annotated photos, forms, calcs and history
-- Full JSON backup **including photos and voice notes** (base64); a reminder appears after 7 days without a backup
+**Calculators** — roof pitch and rafter length, earthworks, area, volume, Pythagorean, squareness, slope, flooring, drywall, posts, cut list. A result can be saved onto a project.
 
-**Bluetooth (experimental)**: a device-adapter interface plus a Web Bluetooth GATT scanner/logger for reverse-engineering the S50 (Chrome on Android/desktop; hidden on iOS). **The S50 is not supported for direct capture yet**; see [docs/BLUETOOTH.md](docs/BLUETOOTH.md).
+**Job forms** — template fields fill from readings with the same label, with manual overrides. Included in reports and the Excel file.
 
-**App**: works fully offline after the first load (versioned service-worker precache), installable (PNG + SVG icons), dark/light/high-contrast outdoor themes, large tap targets, audit trail.
+**Export**
 
-## Setup
+- `.xlsx` from a small offline writer (Measurements, Rooms, Walls, Form, Calculations).
+- CSV, a shareable project file, and a print report (standard or detailed) with dual units, the plan, annotated photos, the form, and history.
+- Full JSON backup, including photos and voice notes. A reminder appears after 7 days.
+
+**App shell** — installable, works offline after the first load, dark / light / high-contrast themes, large tap targets, audit trail.
+
+## Browsers, and the S50
+
+| Where you open it | Bluetooth to the S50 | Everything else |
+|---|---|---|
+| Chrome or Edge on Android, Windows, macOS, ChromeOS, over https or localhost | Lab can select the meter and log GATT | Works |
+| Bluefy on iPhone or iPad (it supplies Web Bluetooth) | Same lab | Works |
+| Safari, Chrome, or Firefox on iPhone or iPad | Not possible. The page explains why and links to Bluefy | Works. Type, paste, or import readings |
+| Firefox on desktop | Not possible. Same explanation | Works |
+| `file://`, or `http://` to a LAN address | Blocked. Web Bluetooth requires a secure context | The UI loads; Bluetooth stays disabled |
+
+Closing the device list, turning Bluetooth off, or dropping the GATT link each get their own message on the lab page. The meter accepts one connection, so Smart Life has to be closed first.
+
+## How the S50 connection works
+
+The S50 is not a serial laser. Public notes (ImageMeter's Smart Life write-up, Tuya's BLE porting guide, FCC ID 2AEOGS50) put it in Mileseey's encrypted Smart Life generation, with the D5T and D9 Pro. The first app that pairs it stores a six-character key on the laser. Later connections have to present that key. On some models in this generation the pairing cannot be undone, and Smart Life then refuses the meter. MeasureLedger therefore never sends a pairing write.
+
+Two public GATT layouts exist. Both service UUIDs are passed in `optionalServices`, because Web Bluetooth will not return a service it was not asked for. There is no name filter (`acceptAllDevices`), so a meter that advertises as "Mileseey", "S50", or with a blank name can still be chosen.
+
+| | Classic Tuya BLE | TuyaOS FD50 |
+|---|---|---|
+| Service | `0000a201-0000-1000-8000-00805f9b34fb` | `0000fd50-0000-1000-8000-00805f9b34fb` |
+| Notify | `00002b10-0000-1000-8000-00805f9b34fb` | `00000002-0000-1001-8001-00805f9b07d0` |
+| Write | `00002b11-0000-1000-8000-00805f9b34fb` | `00000001-0000-1001-8001-00805f9b07d0` |
+| Read | — | `00000003-0000-1001-8001-00805f9b07d0` |
+
+The FD50 characteristics use Tuya's base UUID (`…00805f9b07d0`), not the Bluetooth base (`…00805f9b34fb`). Which of the two an S50 actually exposes was not confirmed on hardware here. Older UART-style services are still requested so a different meter is not invisible, but they are not the S50 protocol.
+
+After connect, the lab reads what is readable and subscribes to notifications. Encrypted frames are logged as hex. `guessDecodes()` is only a hint for plaintext and is not treated as an S50 distance. A normal session is: meter on, Smart Life closed, Scan & connect, pick the device, take a shot, download the log.
+
+`requestDevice()` has to run in the same tap that the user made. The lab calls it directly. Waiting on a dynamic `import()` first is what made Chrome reject the chooser with a user-gesture error.
+
+## Run locally
+
 ```bash
 cd measureledger
 python3 -m http.server 8000   # or: npx serve .
 # open http://localhost:8000
-npm test                      # node --test, no dependencies
+npm test                       # node --test, no dependencies
 ```
-Opening `index.html` via `file://` won't work (ES modules + service worker need http).
 
-## Deploy (GitHub Pages)
-Push to a repo → Settings → Pages → deploy from branch `main`, folder `/`. All paths are relative so it works under `/<repo>/`.
-**On every release bump `CACHE` in `sw.js`** so installed clients pick up the new files.
+Opening `index.html` via `file://` will not work. ES modules and the service worker need http, and Web Bluetooth additionally needs a secure context. `localhost` counts.
+
+## Deploy
+
+Push to a repository, then Settings → Pages → deploy from branch `main`, folder `/`. Paths are relative, so the app works under `/<repo>/`. Serve it with https if a phone should use Bluetooth; an `http://192.168…` address is not a secure context.
+
+On every release, bump `CACHE` in `sw.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.1`.
+
+## Tech stack
+
+- HTML, CSS, and ES modules. No bundler and no runtime dependencies.
+- Hash router in `js/app.js`.
+- `localStorage` for projects, readings, plans, and the audit log. IndexedDB for photos and voice.
+- A hand-written XLSX writer and a DXF R12 writer, so export works offline.
+- Service worker precache. Web app manifest, PNG and SVG icons.
+- Web Bluetooth for the S50 lab (`js/ble.js`).
+- Tests are `node --test` (Node's built-in runner).
 
 ## Layout
+
 ```
 index.html  manifest.webmanifest  sw.js
 css/app.css
-js/app.js         UI + router (core screens)
-js/units.js       parse/format/convert: length, area, volume, angle/pitch
-js/calc.js        calculators (incl. roof, earthworks)
-js/csv.js         CSV + paste import/export
-js/model.js       schema v3, factories, migrations
-js/store.js       localStorage, audit, filtering, compare, backup reminder
+js/app.js         UI and router
+js/units.js       parse, format, convert
+js/calc.js        calculators, including roof pitch and earthworks
+js/csv.js         CSV and paste import
+js/model.js       schema v3
+js/store.js       localStorage, audit, compare, backup reminder
 js/templates.js   job templates
 js/forms.js       job forms filled from readings
-js/media.js       IndexedDB media store, base64 backup, image downscale
-js/photos.js      photo/voice UI + annotator           (lazy)
-js/sketch-geom.js plan geometry solver, SVG, points CSV
-js/sketch.js      plan editor UI + exports              (lazy)
-js/dxf.js         DXF R12 writer
-js/xlsx.js        dependency-free XLSX writer           (lazy)
-js/report.js      standard/detailed report              (lazy)
-js/ble.js         Bluetooth adapter interface + scanner
-docs/            DATA_MODEL.md, SCREENS.md
-tests/           node --test suites
+js/media.js       IndexedDB media
+js/photos.js      photo and voice UI
+js/sketch-geom.js plan geometry, SVG, points CSV
+js/sketch.js      plan editor
+js/dxf.js         DXF writer
+js/xlsx.js        XLSX writer
+js/report.js      print report
+js/ble.js         S50 / Web Bluetooth
+docs/             DATA_MODEL.md, SCREENS.md, BLUETOOTH.md, screenshots/
+tests/            node --test
 ```
 
-## Data & backup
-Everything is stored in this browser's localStorage. Export a backup from **More → Export full backup** regularly. See `docs/DATA_MODEL.md`.
+## Data
 
-Photos and voice notes are in IndexedDB. **Full backups include them**, so backup files can be large.
+Everything typed into the app stays in this browser. Export a backup from **More → Export full backup**. Photos and voice notes are in IndexedDB and are included in that file, so backups can be large. See [docs/DATA_MODEL.md](docs/DATA_MODEL.md).
 
-## Roadmap
-1. S50 Bluetooth adapter once the protocol is reverse-engineered (see docs/BLUETOOTH.md)
-2. Curved/angled walls beyond 45° snapping; drag-to-edit corners
-3. Paint, concrete and decking material calculators wired to plan wall/floor areas
-4. Background sync / multi-device (currently single-device + backups)
+## Limits
+
+- Live S50 distances are not saved. The frames are encrypted, and pairing the meter from here is intentionally not implemented.
+- No background capture. The page has to stay open.
+- One Bluetooth connection at a time.
+- Single device, plus backup files. There is no account sync.
