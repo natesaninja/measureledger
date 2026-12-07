@@ -1,0 +1,60 @@
+name: Release
+
+# On push to main, publish v<APP_VERSION> once. A later push with the same
+# version finds the tag and exits successfully without creating another release.
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Read APP_VERSION
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(node --input-type=module -e "import { APP_VERSION } from './js/version.js'; process.stdout.write(String(APP_VERSION ?? ''))")"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "APP_VERSION must be MAJOR.MINOR.PATCH, got: ${version}" >&2
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release when the version tag is new
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          headers="$(gh api -i --silent "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" 2>/dev/null || true)"
+          code="$(printf '%s\n' "$headers" | awk 'tolower($1) ~ /^http/ { status=$2 } END { print status }')"
+          if [[ "$code" == "200" ]]; then
+            echo "Tag ${TAG} already exists. Version did not change; not publishing a release."
+            exit 0
+          fi
+          if [[ "$code" != "404" ]]; then
+            echo "Could not check whether tag ${TAG} exists (HTTP ${code:-unknown})." >&2
+            exit 1
+          fi
+          gh api \
+            --method POST \
+            -H "Accept: application/vnd.github+json" \
+            "repos/${GITHUB_REPOSITORY}/releases" \
+            -f tag_name="${TAG}" \
+            -f target_commitish="${GITHUB_SHA}" \
+            -f name="${TAG}" \
+            -F generate_release_notes=true
