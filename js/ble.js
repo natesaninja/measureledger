@@ -395,3 +395,101 @@ export async function scan(log = () => {}, env = currentBleEnv(), mode = 'all') 
   if (sawTuya) log({ t: 'notice', msg: TUYA_NOTICE });
   return { device: dev, disconnect: () => dev.gatt.disconnect() };
 }
+
+/** Pretty JSON for copy, share, and download. */
+export function bleLogDocument(logs) {
+  return JSON.stringify(logs, null, 1);
+}
+
+/** Bluefy and other iOS WKWebViews ignore <a download>. Desktop browsers do not. */
+export function anchorDownloadWorks(ua = '') {
+  return !/Bluefy|iPhone|iPad|iPod/i.test(String(ua || ''));
+}
+
+const SHORT_SERVICE = {
+  '0000a201-0000-1000-8000-00805f9b34fb': 'a201',
+  '0000fd50-0000-1000-8000-00805f9b34fb': 'fd50',
+  '0000ffe0-0000-1000-8000-00805f9b34fb': 'ffe0',
+  '0000fff0-0000-1000-8000-00805f9b34fb': 'fff0',
+  '0000ffb0-0000-1000-8000-00805f9b34fb': 'ffb0',
+  '6e400001-b5a3-f393-e0a9-e50e24dcca9e': 'nus',
+  '0000180a-0000-1000-8000-00805f9b34fb': '180a',
+  '0000180f-0000-1000-8000-00805f9b34fb': '180f',
+  '0000fee7-0000-1000-8000-00805f9b34fb': 'fee7',
+  '0000ae30-0000-1000-8000-00805f9b34fb': 'ae30',
+};
+
+/** Drop the long optionalServices UUID list. The count and short names stay. */
+export function compactLogEntry(entry) {
+  if (!entry || !Array.isArray(entry.optionalServices)) return entry;
+  const services = entry.optionalServices.map(u => SHORT_SERVICE[canonicalUuid(u)] || String(u).slice(0, 8));
+  const { optionalServices, ...rest } = entry;
+  return { ...rest, optionalServices: `${optionalServices.length} services: ${services.join(', ')}` };
+}
+
+/** One screen line per entry. Compact is the readable default. */
+export function formatLogLines(logs, { compact = true, time = at => (at ? new Date(at).toLocaleTimeString() : '') } = {}) {
+  return (logs || []).map(e => {
+    const src = compact ? compactLogEntry(e) : e;
+    const { t, at, ...rest } = src;
+    return `${time(at)} ${t} ${JSON.stringify(rest)}`.trim();
+  }).join('\n');
+}
+
+/** Copy via the async clipboard, then a hidden textarea and execCommand. */
+export async function copyLogText(text, env = {}) {
+  const nav = env.navigator ?? globalThis.navigator;
+  const doc = env.document ?? globalThis.document;
+  if (typeof nav?.clipboard?.writeText === 'function') {
+    try {
+      await nav.clipboard.writeText(text);
+      return { ok: true, via: 'clipboard' };
+    } catch { /* Bluefy may reject the async clipboard; try the old path. */ }
+  }
+  if (!doc?.body || typeof doc.execCommand !== 'function' || typeof doc.createElement !== 'function') {
+    return { ok: false, via: 'none', error: 'copy-unavailable' };
+  }
+  const ta = doc.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.top = '0';
+  ta.style.left = '0';
+  ta.style.opacity = '0';
+  doc.body.appendChild(ta);
+  ta.focus?.();
+  ta.select?.();
+  let ok = false;
+  try { ok = !!doc.execCommand('copy'); } catch { ok = false; }
+  ta.remove?.();
+  return ok ? { ok: true, via: 'execCommand' } : { ok: false, via: 'execCommand', error: 'copy-failed' };
+}
+
+/** Share a .txt file when the browser allows it, otherwise the log text. */
+export async function shareLogText(text, filename, env = {}) {
+  const nav = env.navigator ?? globalThis.navigator;
+  if (typeof nav?.share !== 'function') return { ok: false, via: 'none', error: 'share-unavailable' };
+  const FileCtor = env.File ?? globalThis.File;
+  const file = typeof FileCtor === 'function' ? new FileCtor([text], filename, { type: 'text/plain' }) : null;
+  const canFile = !!(file && nav.canShare?.({ files: [file] }));
+  try {
+    if (canFile) {
+      await nav.share({ files: [file], title: filename, text });
+      return { ok: true, via: 'file' };
+    }
+    await nav.share({ title: filename, text });
+    return { ok: true, via: 'text' };
+  } catch (e) {
+    if (e?.name === 'AbortError') return { ok: false, via: canFile ? 'file' : 'text', error: 'cancelled' };
+    if (canFile) {
+      try {
+        await nav.share({ title: filename, text });
+        return { ok: true, via: 'text' };
+      } catch (e2) {
+        if (e2?.name === 'AbortError') return { ok: false, via: 'text', error: 'cancelled' };
+        return { ok: false, via: 'text', error: e2?.message || 'share-failed' };
+      }
+    }
+    return { ok: false, via: 'text', error: e?.message || 'share-failed' };
+  }
+}
