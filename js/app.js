@@ -4,7 +4,7 @@ import { newProject, newMeasurement, MODES, KINDS, migrate, validateBackup, uid,
 import { load, save, log, backup, filterMeasurements, compareByLabel, comparableLabels, backupDue } from './store.js';
 import { openMedia, memoryMedia, exportMedia, importMedia } from './media.js';
 import { FORMS, fillForm } from './forms.js';
-import { bleSupported } from './ble.js';
+import { bleAvailability, bleSupported, explainBleError, scan } from './ble.js';
 import { toCSV, parseImport } from './csv.js';
 import { TEMPLATES } from './templates.js';
 
@@ -81,11 +81,15 @@ function viewProjects() {
   const act = db.projects.filter(p => !p.archived).sort((a, b) => (b.favorite - a.favorite) || b.updatedAt.localeCompare(a.updatedAt));
   const arch = db.projects.filter(p => p.archived);
   const due = backupDue(db);
+  const ble = bleAvailability();
+  const bleHide = sessionStorage.getItem('ml.blehide') === '1';
   app.innerHTML = `${due ? `<div class="card warnbar no-print">⚠ ${db.settings.lastBackupAt ? `Last backup ${Math.floor((Date.now() - Date.parse(db.settings.lastBackupAt)) / 864e5)} days ago` : 'No backup yet'} — data lives only on this device. <a href="#/settings">Back up now</a></div>` : ''}
+  ${!ble.supported && !bleHide ? `<div class="card notice no-print" role="status"><b>${esc(ble.title)}</b><p>${esc(ble.summary)}</p><p><a href="#/ble">What to do</a> <button class="chip" id="bleHide">Dismiss</button></p></div>` : ''}
   <div class="row"><h1>Projects</h1><button class="primary fix" id="newP">New project</button></div>
   ${act.length ? `<ul class="list">${act.map(projectItem).join('')}</ul>` : `<p class="empty">No projects yet. Create one, or start from a template (Room, Deck, Vehicle clearance…).</p>`}
   ${arch.length ? `<button class="chip" id="togArch">${showArch ? 'Hide' : 'Show'} archived (${arch.length})</button>${showArch ? `<ul class="list">${arch.map(projectItem).join('')}</ul>` : ''}` : ''}`;
   $('#newP').onclick = newProjectDlg;
+  $('#bleHide')?.addEventListener('click', () => { sessionStorage.setItem('ml.blehide', '1'); render(); });
   $('#togArch')?.addEventListener('click', () => { sessionStorage.setItem('ml.arch', showArch ? '0' : '1'); render(); });
   bindProjectList();
 }
@@ -413,17 +417,55 @@ function viewCompare(q) {
    <table><tr><th>Date</th><th>Project</th><th>Group</th><th>Value</th><th>Δ prev</th><th>Δ first</th></tr>${rows.map(r => `<tr><td>${r.measuredAt.slice(0, 10)}</td><td><a href="#/p/${r.projectId}">${esc(r.project)}</a></td><td>${esc(r.group)}</td><td><b>${esc(formatValue({ kind: r.kind, value: r.value }, unit()))}</b></td><td>${d(r.dPrev, r.kind)}</td><td>${d(r.dFirst, r.kind)}</td></tr>`).join('')}</table>` : '<p class="empty">No readings with that label.</p>'}`;
 }
 
-// ---------- Bluetooth lab (experimental) ----------
+function bleHelp(avail) {
+  const steps = (avail.steps || []).map(s => `<li>${esc(s)}</li>`).join('');
+  const store = avail.reason === 'unavailable' ? `<p><a href="https://apps.apple.com/us/app/bluefy-web-ble-browser/id1492822055" rel="noopener">Bluefy — Web BLE Browser on the App Store</a></p>` : '';
+  return `<div class="card notice" role="status"><h2>${esc(avail.title)}</h2><p>${esc(avail.summary)}</p>${avail.details ? `<p>${esc(avail.details)}</p>` : ''}${steps ? `<ol>${steps}</ol>` : ''}${store}<p>${esc(avail.manual)}</p><p><a href="#/">Back to projects</a> — hand entry, paste, and CSV import stay available.</p></div>`;
+}
+function showBleBanner(text, tone) {
+  const el = $('#bBanner'); if (!el) return;
+  el.hidden = !text; el.className = `card banner ${tone || 'info'}`; el.textContent = text || '';
+}
+
+// ---------- Bluetooth lab ----------
 function viewBLE() {
-  if (!bleSupported()) { app.innerHTML = `<h1>Bluetooth (experimental)</h1><p class="empty">Web Bluetooth isn't available in this browser. It works only in Chrome/Edge on Android or desktop — not on iOS.</p>`; return; }
+  const avail = bleAvailability();
+  if (!avail.supported) { app.innerHTML = `<h1>Bluetooth</h1>${bleHelp(avail)}`; return; }
   const logs = [];
-  app.innerHTML = `<h1>Bluetooth lab <span class="tag">experimental</span></h1>
-   <p class="s">Research tool for reverse-engineering the Mileseey S50. <b>Direct S50 capture is not supported yet</b> — keep using Smart Life + paste/CSV import. This scanner connects to any device you pick, lists its GATT services/characteristics and logs raw notifications with guessed decodes. Take a reading on the meter and watch the log.</p>
-   <div class="row"><button class="primary" id="bScan">Scan & connect…</button><button id="bStop" disabled>Disconnect</button><button id="bSave">Download log</button></div><pre id="bLog" class="log"></pre>`;
-  let sess = null; const pre = $('#bLog');
-  const L = e => { logs.push({ at: now(), ...e }); pre.textContent += `${new Date().toLocaleTimeString()} ${e.t} ${JSON.stringify({ ...e, t: undefined })}\n`; pre.scrollTop = pre.scrollHeight; };
-  $('#bScan').onclick = async () => { try { const { scan } = await import('./ble.js'); sess = await scan(L); $('#bStop').disabled = false; } catch (e) { L({ t: 'error', msg: e.message }); } };
-  $('#bStop').onclick = () => { sess?.disconnect(); $('#bStop').disabled = true; };
+  app.innerHTML = `<h1>Bluetooth lab</h1>
+   <div class="card"><p>The Mileseey S50 uses the encrypted Smart Life (Tuya) Bluetooth link. This page can select the meter and list its services. It does not pair the meter — on some Mileseey models the first pairing is permanent and Smart Life will refuse the laser afterward — and it cannot yet save distances from those encrypted frames.</p>
+   <p class="s">Close Smart Life first. The meter accepts one connection. In the browser list it may be named Mileseey or S50, or it may have no name. Take a reading after it connects and watch the log. <a href="#/">Enter readings by hand</a> anytime.</p></div>
+   <div id="bBanner" class="card banner" hidden role="alert"></div>
+   <div class="row"><button class="primary" id="bScan">Scan & connect…</button><button id="bStop" disabled>Disconnect</button><button id="bSave">Download log</button></div><pre id="bLog" class="log" aria-live="polite"></pre>`;
+  let sess = null; let attempt = 0; const pre = $('#bLog');
+  const L = e => {
+    logs.push({ at: now(), ...e });
+    pre.textContent += `${new Date().toLocaleTimeString()} ${e.t} ${JSON.stringify({ ...e, t: undefined })}\n`;
+    pre.scrollTop = pre.scrollHeight;
+    if (e.t === 'disconnected') { $('#bStop').disabled = true; showBleBanner(e.msg, 'warn'); }
+    else if (e.t === 'notice') showBleBanner(e.msg, 'info');
+    else if (e.t === 'error') showBleBanner(e.msg, 'error');
+  };
+  $('#bScan').onclick = async () => {
+    const btn = $('#bScan'); const mine = ++attempt; btn.disabled = true; showBleBanner('', 'info');
+    const log = e => { if (mine === attempt) L(e); };
+    try { sess?.disconnect(); } catch { /* already gone */ }
+    try {
+      sess = await scan(log);
+      $('#bStop').disabled = false;
+      const name = sess.device?.name || 'the device';
+      const prior = $('#bBanner').hidden ? '' : $('#bBanner').textContent;
+      showBleBanner([`Connected to ${name}. Raw notifications appear below. This lab does not pair the meter and does not save readings yet.`, prior].filter(Boolean).join(' '), 'info');
+    } catch (e) {
+      const info = explainBleError(e);
+      L({ t: 'error', code: info.code, msg: info.message });
+      $('#bStop').disabled = true;
+    } finally { btn.disabled = false; }
+  };
+  $('#bStop').onclick = () => {
+    try { sess?.disconnect(); } catch (e) { showBleBanner(explainBleError(e).message, 'error'); return; }
+    $('#bStop').disabled = true; showBleBanner('Disconnected.', 'info');
+  };
   $('#bSave').onclick = () => download(`ble-log_${stamp()}.json`, JSON.stringify(logs, null, 1), 'application/json');
 }
 
@@ -438,7 +480,7 @@ function viewSettings() {
   <p class="s">Restore accepts a full backup (replaces all data, after confirm) or a shared project file (added as a new project). Data lives only in this browser (${(bytes / 1024).toFixed(1)} KB) — export backups regularly.</p>
   <p class="s">Last backup: ${s.lastBackupAt ? new Date(s.lastBackupAt).toLocaleString() : 'never'} · backups include photos and voice notes.</p>
   <h2>History</h2><div class="card"><a href="#/audit">Audit trail (${db.audit.length} entries)</a> · <a href="#/compare">Compare readings</a></div>
-  ${bleSupported() ? `<h2>Bluetooth</h2><div class="card"><a href="#/ble">Bluetooth lab (experimental S50 research)</a></div>` : ''}
+  <h2>Bluetooth</h2>${bleSupported() ? `<div class="card"><a href="#/ble">Bluetooth lab</a><p class="s">Connect a Mileseey S50 on Chrome or Edge (or Bluefy on iOS) and log its GATT traffic. Live distances are not saved from the encrypted Smart Life frames. Hand entry does not need this.</p></div>` : bleHelp(bleAvailability())}
   <h2>Danger</h2><button class="danger" id="wipe">Erase all data</button>
   <p class="s">MeasureLedger · schema v${SCHEMA_VERSION}</p>`;
   const setS = (k, v) => { s[k] = v; persist(); applySettings(); };
