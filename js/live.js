@@ -11,12 +11,15 @@ export function loadLive(storage = globalThis.localStorage) {
     const raw = storage?.getItem?.(LIVE_KEY);
     const obj = raw ? JSON.parse(raw) : null;
     const readings = Array.isArray(obj?.readings) ? obj.readings.filter(r => r && r.value != null) : [];
-    return { readings: readings.slice(0, LIVE_MAX) };
+    return { readings: readings.slice(0, LIVE_MAX), repeat: obj?.repeat || null, group: obj?.group || null };
   } catch { return emptyLive(); }
 }
 
 export function saveLive(state, storage = globalThis.localStorage) {
-  storage?.setItem?.(LIVE_KEY, JSON.stringify({ readings: (state?.readings || []).slice(0, LIVE_MAX) }));
+  const body = { readings: (state?.readings || []).slice(0, LIVE_MAX) };
+  if (state?.repeat?.on || state?.repeat?.shots?.length) body.repeat = state.repeat;
+  if (state?.group?.shots?.length || state?.group?.held) body.group = state.group;
+  storage?.setItem?.(LIVE_KEY, JSON.stringify(body));
 }
 
 /** A decoded APP:DIST becomes one history row. A bad CRC, an unknown tag, a progress shot, or an empty value does not. */
@@ -56,6 +59,12 @@ export function formatLiveReading(row, unit = 'ftin', denom = 16, ftDigits = 3) 
   if (!row || row.value == null) return { hero: '—', detail: '', line: '—' };
   const len = v => formatLength(v, unit, { denom, ftDigits });
   const opts = { ftDigits };
+  if (row.shots?.length > 1 && (row.kind === 'length' || !row.kind)) {
+    const hero = len(row.value);
+    const bits = row.shots.map(s => len(s.value ?? s));
+    const detail = `${row.shots.length} shots · spread ${len(row.spread)} · ${bits.join(', ')}`;
+    return { hero, detail, line: `${hero} (${detail})` };
+  }
   if (row.progress && row.step && row.steps) {
     const name = row.modeName === 'volume' ? 'Volume' : 'Pythagoras';
     const line = `${name} ${row.step}/${row.steps}: ${len(row.distance ?? row.value)}`;

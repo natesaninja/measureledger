@@ -6,7 +6,7 @@ export const SOURCES = ['manual', 'paste', 'csv', 'ble', 'template', 'import'];
 export const uid = (p = 'id') => `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 const now = () => new Date().toISOString();
 
-export function emptyDB() { return { schemaVersion: SCHEMA_VERSION, projects: [], measurements: [], audit: [], rooms: [], calcs: [], settings: { unit: 'ftin', theme: 'dark', denom: 16, ftDigits: 3, lastBackupAt: null } }; }
+export function emptyDB() { return { schemaVersion: SCHEMA_VERSION, projects: [], measurements: [], audit: [], rooms: [], calcs: [], settings: { unit: 'ftin', theme: 'dark', denom: 16, ftDigits: 3, shots: 1, lastBackupAt: null } }; }
 export function newProject(o = {}) { const t = now(); return { id: uid('p'), name: o.name || 'Untitled project', description: o.description || '', tags: o.tags || [], favorite: !!o.favorite, archived: false, template: o.template || null, form: o.form || {}, createdAt: t, updatedAt: t }; }
 export function newMeasurement(o = {}) {
   const t = now();
@@ -39,6 +39,7 @@ export function migrate(db) {
   }
   db.settings = { ...emptyDB().settings, ...(db.settings || {}) };
   if (db.settings.ftDigits == null) db.settings.ftDigits = 3;
+  if (db.settings.shots !== 2 && db.settings.shots !== 3) db.settings.shots = 1;
   db.schemaVersion = v; return db;
 }
 export function validateBackup(obj) {

@@ -15,11 +15,15 @@ export function parseCSV(text) {
   if (f !== '' || row.length) { row.push(f); rows.push(row); }
   return rows.filter(r => r.some(x => x.trim() !== ''));
 }
-export const CSV_COLS = ['id', 'label', 'value_display', 'value_m', 'kind', 'mode', 'unit', 'reference', 'tags', 'notes', 'favorite', 'source', 'createdAt', 'updatedAt'];
+export const CSV_COLS = ['id', 'label', 'value_display', 'value_m', 'kind', 'mode', 'unit', 'reference', 'tags', 'notes', 'favorite', 'source', 'createdAt', 'updatedAt', 'shots', 'spread_m'];
+function shotCell(m) {
+  if (!m.shots || m.shots.length < 2) return '';
+  return m.shots.map(s => (s && typeof s === 'object' ? s.value : s)).join(';');
+}
 export function toCSV(measurements, unit = 'ftin', bom = true, ftDigits, estimates) {
   const lines = [CSV_COLS.join(',')];
   const opt = ftDigits == null ? undefined : { ftDigits };
-  for (const m of measurements) lines.push([m.id, m.label, formatValue(m, unit, opt), m.value, m.kind, m.mode, m.unit, m.reference, (m.tags || []).join(';'), m.notes, m.favorite ? 1 : 0, m.source, m.createdAt, m.updatedAt].map(csvEscape).join(','));
+  for (const m of measurements) lines.push([m.id, m.label, formatValue(m, unit, opt), m.value, m.kind, m.mode, m.unit, m.reference, (m.tags || []).join(';'), m.notes, m.favorite ? 1 : 0, m.source, m.createdAt, m.updatedAt, shotCell(m), m.shots?.length > 1 && m.spread != null ? m.spread : ''].map(csvEscape).join(','));
   if (estimates?.length) {
     lines.push('');
     lines.push(['section', 'room', 'result'].join(','));
@@ -36,7 +40,7 @@ export function parseImport(text, { defaultUnit = 'ft', source } = {}) {
   if (isCSV) {
     const rows = parseCSV(text); const head = rows.shift().map(h => h.trim().toLowerCase());
     const col = (...n) => head.findIndex(h => n.includes(h));
-    const ci = { label: col('label', 'name'), val: col('value_m'), disp: col('value_display', 'value', 'measurement'), mode: col('mode'), kind: col('kind'), ref: col('reference', 'ref'), tags: col('tags'), notes: col('notes') };
+    const ci = { label: col('label', 'name'), val: col('value_m'), disp: col('value_display', 'value', 'measurement'), mode: col('mode'), kind: col('kind'), ref: col('reference', 'ref'), tags: col('tags'), notes: col('notes'), shots: col('shots'), spread: col('spread_m', 'spread') };
     rows.forEach((r, i) => {
       if (!r.some(c => String(c || '').trim())) return;
       if (/^(estimate|section)$/i.test((r[0] || '').trim())) return;
@@ -44,7 +48,10 @@ export function parseImport(text, { defaultUnit = 'ft', source } = {}) {
       let meters, unit; const kind = g('kind') || 'length';
       if (g('val') !== '' && !isNaN(+g('val'))) { meters = +g('val'); unit = 'm'; }
       else { const p = kind === 'length' ? parseLength(g('disp'), defaultUnit) : (isNaN(parseFloat(g('disp'))) ? null : { meters: parseFloat(g('disp')), unit: 'm' }); if (!p) { errors.push({ line: i + 2, text: r.join(','), error: 'unparseable value' }); return; } meters = p.meters; unit = p.unit; }
-      out.push(newMeasurement({ label: g('label'), value: meters, unit, kind, original: g('disp'), mode: MODES.includes(g('mode')) ? g('mode') : 'distance', reference: g('ref'), tags: g('tags') ? g('tags').split(/[;|]/).map(t => t.trim()).filter(Boolean) : [], notes: g('notes'), source: source || 'csv' }));
+      const item = newMeasurement({ label: g('label'), value: meters, unit, kind, original: g('disp'), mode: MODES.includes(g('mode')) ? g('mode') : 'distance', reference: g('ref'), tags: g('tags') ? g('tags').split(/[;|]/).map(t => t.trim()).filter(Boolean) : [], notes: g('notes'), source: source || 'csv' });
+      const shotNums = g('shots') ? g('shots').split(';').map(s => s.trim()).filter(s => s !== '' && Number.isFinite(+s)).map(Number) : [];
+      if (shotNums.length > 1) { item.shots = shotNums.map(value => ({ value })); if (g('spread') !== '' && Number.isFinite(+g('spread'))) item.spread = +g('spread'); }
+      out.push(item);
     });
     return { items: out, errors, format: 'csv' };
   }
