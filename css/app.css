@@ -116,7 +116,13 @@ main { max-width: 860px; margin: 0 auto; padding: var(--s4) var(--s4) calc(5.5re
 .ble-hero .ble-name { font-size: 1.35rem; font-weight: 700; letter-spacing: -.03em; margin: 0 0 var(--s2) }
 .ble-hero .ble-go { width: 100%; min-height: 56px; font-size: 1.08rem; margin-top: var(--s3) }
 .modes { display: flex; flex-wrap: wrap; gap: var(--s2); margin: var(--s3) 0 }
-.diagram { width: 100%; height: 88px; margin: var(--s2) 0; color: var(--acc) }
+.diagram { width: 100%; height: 72px; margin: var(--s2) 0; color: var(--acc) }
+.job-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); margin: var(--s3) 0 }
+.job { min-height: 132px; width: 100%; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; text-align: left; padding: var(--s3); gap: 2px }
+.job .diagram { height: 48px; margin: 0 0 4px }
+.job-title { font-weight: 700; font-size: 1.02rem; letter-spacing: -.02em }
+.step-kicker { margin: var(--s3) 0 0; color: var(--mut); font-weight: 650; font-size: .85rem }
+.step-prompt, .result-line { font-size: 1.35rem; font-weight: 650; letter-spacing: -.03em; line-height: 1.25; margin: var(--s2) 0 var(--s3) }
 .onboard {
   position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end;
   background: rgba(0, 0, 0, .48); padding: 0;
