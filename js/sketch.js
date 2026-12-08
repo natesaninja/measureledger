@@ -27,6 +27,7 @@ export function viewPlan(ctx, app, projectId) {
   const sq = sol && room.closed ? planSquareness(sol) : null;
 
   app.innerHTML = `<div class="row no-print"><a class="btn fix" href="#/p/${projectId}">←</a><h1 style="margin:0">${esc(p.name)} · Plan</h1></div>
+  <p class="help">Sketch the room, or import a Polycam floor-plan DXF, then check each wall with the laser.</p>
   <div class="row no-print"><select id="flSel">${floors.map(f => `<option ${f === st.floor ? 'selected' : ''}>${esc(f)}</option>`).join('')}<option value="__new">＋ New floor…</option></select>
    <select id="rmSel">${onFloor.map(r => `<option value="${r.id}" ${r.id === st.roomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('') || '<option value="">(no rooms)</option>'}</select>
    <button class="primary fix" id="newRoom">${icon.plus} Room</button>

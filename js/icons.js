@@ -9,4 +9,9 @@ export const icon = {
   pencil: wrap('<path d="M4 20l1.2-4.2L16.5 4.5a1.8 1.8 0 0 1 2.5 2.5L7.7 18.3z"/>'),
   check: wrap('<path d="M5 12.5l4.2 4.2L19 7"/>'),
   close: wrap('<path d="M6 6l12 12M18 6L6 18"/>'),
+  info: wrap('<circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/>'),
+  measure: wrap('<path d="M4 8h16v8H4z"/><path d="M8 8v3M12 8v5M16 8v3"/>'),
+  projects: wrap('<path d="M4 7h6l2 2h8v9H4z"/>'),
+  tools: wrap('<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>'),
+  more: wrap('<circle cx="6" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.3" fill="currentColor" stroke="none"/>'),
 };

@@ -5,7 +5,7 @@ import { newRoom, solveRoom } from './sketch-geom.js';
 import { load, save, log, backup, filterMeasurements, compareByLabel, comparableLabels, backupDue } from './store.js';
 import { openMedia, memoryMedia, exportMedia, importMedia } from './media.js';
 import { FORMS, fillForm } from './forms.js';
-import { anchorDownloadWorks, bleAvailability, bleLogDocument, bleSupported, copyLogText, explainBleError, formatLogLines, S50_FIND_TIPS, scan, shareLogText } from './ble.js';
+import { anchorDownloadWorks, bleAvailability, bleLogDocument, bleSupported, copyLogText, explainBleError, formatLogLines, openMeter, pickReconnectTarget, S50_FIND_TIPS, scan, shareLogText } from './ble.js';
 import { agoText, clearLive, formatLiveReading, loadLive, pushReading, readingFromDecoded, saveLive } from './live.js';
 import { createS50Link, routeMeterReading, statusLabel } from './s50-link.js';
 import { applyAreaFrame, applyReading, backStep, gotoStep, loadCapture, measurementDrafts, planFromCapture, redoLast, roomMath, saveCapture, skipStep, startSession } from './room-capture.js';
@@ -13,6 +13,7 @@ import { checkPlausible, checkReshoot, crossCheck, readingWarnings, roomWarnings
 import { dropOutlier, isRepeatableDistance, liveSpotWarning, pushDistance, pushRunning, settleShots, shotsSetting, shotValues, spreadWarning } from './repeat.js';
 import { APP_VERSION, appVersionLabel, updateHint } from './version.js';
 import { icon } from './icons.js';
+import { finishOnboarding, loadLastMeter, markModeSeen, matchesMode, modeById, modeNeedsIntro, MODES as METER_MODES, onboardingDone, rememberMeter, tabFor } from './guide.js';
 import { toCSV, parseImport } from './csv.js';
 import { estimateRoom, DOOR_W_M, DOOR_H_M, WINDOW_W_M, WINDOW_H_M, DEFAULT_COATS, DEFAULT_COVERAGE_SQFT, DEFAULT_WASTE, TILE_WASTE } from './estimate.js';
 import { askGrok, clearGrokKey, grokBrief, loadGrokKey, saveGrokKey } from './grok.js';
@@ -56,14 +57,20 @@ function applySettings() {
   if (meta && bg) meta.setAttribute('content', bg);
 }
 function markNav() {
-  const h = location.hash || '#/';
-  const key = h.startsWith('#/live') ? '#/live'
-    : h.startsWith('#/search') ? '#/search'
-    : h.startsWith('#/compare') ? '#/compare'
-    : h.startsWith('#/calc') ? '#/calc'
-    : (h.startsWith('#/settings') || h.startsWith('#/ble') || h.startsWith('#/audit')) ? '#/settings'
-    : '#/';
-  document.querySelectorAll('.bar nav a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === key));
+  const tab = tabFor(location.hash || '#/');
+  document.querySelectorAll('#tabbar a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
+  paintBleChip();
+}
+function paintBleChip() {
+  const el = $('#bleChip'); if (!el) return;
+  const s = meter.state();
+  el.className = `conn chip-link ${s.phase || 'disconnected'}`;
+  const known = s.name || loadLastMeter(localStorage)?.name || '';
+  el.textContent = s.phase === 'connected' ? (known || 'Connected') : s.phase === 'connecting' ? 'Connecting' : (known || 'Bluetooth');
+}
+function isMeasureHash(h = location.hash || '#/') {
+  const path = h.split('?')[0];
+  return path === '#/' || path === '#' || path === '#/measure' || path === '#/live';
 }
 function download(name, text, type = 'text/plain') { downloadBlob(name, new Blob([text], { type })); }
 function downloadBlob(name, blob) {
@@ -87,16 +94,19 @@ async function confirmBox(msg, label = 'Delete') { return !!(await modal('Confir
 
 // ---------- Router ----------
 const routes = [
-  [/^#?\/?$/, viewProjects], [/^#\/p\/([\w-]+)$/, viewProject], [/^#\/report\/([\w-]+)(?:\/(detailed))?$/, viewReport],
+  [/^#?\/?$/, viewLive], [/^#\/measure$/, viewLive], [/^#\/live$/, viewLive], [/^#\/projects$/, viewProjects],
+  [/^#\/p\/([\w-]+)$/, viewProject], [/^#\/report\/([\w-]+)(?:\/(detailed))?$/, viewReport],
   [/^#\/plan\/([\w-]+)$/, id => import('./sketch.js').then(m => m.viewPlan(ctx, app, id))], [/^#\/compare(?:\?(.*))?$/, viewCompare], [/^#\/ble$/, viewBLE],
-  [/^#\/search$/, viewSearch], [/^#\/calc$/, viewCalc], [/^#\/settings$/, viewSettings], [/^#\/audit$/, viewAudit], [/^#\/live$/, viewLive], [/^#\/capture(?:\?(.*))?$/, viewCapture], [/^#\/estimate\/([\w-]+)$/, viewEstimate],
+  [/^#\/search$/, viewSearch], [/^#\/calc$/, viewCalc], [/^#\/settings$/, viewSettings], [/^#\/audit$/, viewAudit], [/^#\/capture(?:\?(.*))?$/, viewCapture], [/^#\/estimate\/([\w-]+)$/, viewEstimate],
+  [/^#\/tools$/, viewTools], [/^#\/more$/, viewMore],
 ];
 function render() {
   applySettings();
   markNav();
   const h = location.hash || '#/';
-  for (const [re, fn] of routes) { const m = h.match(re); if (m) { fn(...m.slice(1)); window.scrollTo?.(0, 0); return; } }
-  app.innerHTML = `<p class="empty">Not found. <a href="#/">Projects</a></p>`;
+  for (const [re, fn] of routes) { const m = h.match(re); if (m) { fn(...m.slice(1)); window.scrollTo?.(0, 0); maybeOnboarding(); return; } }
+  app.innerHTML = `<p class="empty">That page is not here. <a href="#/measure">Back to Measure</a></p>`;
+  maybeOnboarding();
 }
 window.addEventListener('hashchange', render);
 
@@ -118,9 +128,16 @@ function viewProjects() {
   app.innerHTML = `${due ? `<div class="card warnbar no-print">${db.settings.lastBackupAt ? `Last backup ${Math.floor((Date.now() - Date.parse(db.settings.lastBackupAt)) / 864e5)} days ago` : 'No backup yet'} — data lives only on this device. <a href="#/settings">Back up now</a></div>` : ''}
   ${!ble.supported && !bleHide ? `<div class="card notice no-print" role="status"><b>${esc(ble.title)}</b><p>${esc(ble.summary)}</p><p><a href="#/ble">What to do</a> <button class="chip" id="bleHide">Dismiss</button></p></div>` : ''}
   <div class="row"><h1>Projects</h1><button class="primary fix" id="newP">New project</button></div>
-  ${act.length ? `<ul class="list">${act.map(projectItem).join('')}</ul>` : `<p class="empty">No projects yet. Create one, or start from a template (Room, Deck, Vehicle clearance…).</p>`}
+  <p class="help">A project holds the shots, the plan, and the materials for one job.</p>
+  <input id="projFind" type="search" placeholder="Find a project or a reading" value="">
+  ${act.length ? `<ul class="list" id="projList">${act.map(projectItem).join('')}</ul>` : `<p class="empty">No projects yet. Create one, take a shot on Measure, then save it here.</p>`}
   ${arch.length ? `<button class="chip" id="togArch">${showArch ? 'Hide' : 'Show'} archived (${arch.length})</button>${showArch ? `<ul class="list">${arch.map(projectItem).join('')}</ul>` : ''}` : ''}`;
   $('#newP').onclick = newProjectDlg;
+  $('#projFind')?.addEventListener('input', e => {
+    const q = e.target.value.trim().toLowerCase();
+    app.querySelectorAll('#projList .item').forEach(li => { li.hidden = q ? !li.textContent.toLowerCase().includes(q) : false; });
+  });
+  $('#projFind')?.addEventListener('keydown', e => { if (e.key === 'Enter') location.hash = '#/search'; });
   $('#bleHide')?.addEventListener('click', () => { sessionStorage.setItem('ml.blehide', '1'); render(); });
   $('#togArch')?.addEventListener('click', () => { sessionStorage.setItem('ml.arch', showArch ? '0' : '1'); render(); });
   bindProjectList();
@@ -417,17 +434,67 @@ async function importDlg(pid) {
   touch(pid); persist(); toast(`Imported ${parsed.items.length}`); render();
 }
 
+function viewTools() {
+  const projects = db.projects.filter(p => !p.archived);
+  const job = (p, hash, label, blurb) => `<li class="item"><a class="main" href="${hash}"><div class="t">${esc(label)}</div><div class="s">${esc(p.name)} · ${esc(blurb)}</div></a></li>`;
+  app.innerHTML = `<h1>Tools</h1><p class="help">The jobs that are not a single laser shot. Open one when you already have a project.</p>
+   <ul class="list">
+    <li class="item"><a class="main" href="#/calc"><div class="t">Calculators</div><div class="s">Pitch, area, volume, and a cut list, without the meter.</div></a></li>
+    <li class="item"><a class="main" href="#/compare"><div class="t">Compare</div><div class="s">How one label changed across rooms and days.</div></a></li>
+    <li class="item"><a class="main" href="#/search"><div class="t">Search readings</div><div class="s">Find a label, a note, or a tag in any project.</div></a></li>
+    <li class="item"><a class="main" href="#/capture"><div class="t">Measure a room</div><div class="s">Walk length, width, height, and a diagonal, one step at a time.</div></a></li>
+   </ul>
+   ${projects.length ? `<h2>In a project</h2><ul class="list">${projects.flatMap(p => [
+     job(p, `#/plan/${p.id}`, 'Floor plan', 'Sketch or import a Polycam scan, then check each wall.'),
+     job(p, `#/estimate/${p.id}`, 'Materials', 'Paint, drywall, flooring, and trim from the room.'),
+     `<li class="item"><button type="button" class="main" data-photos="${p.id}" style="background:none;border:0;box-shadow:none;text-align:left;padding:0;min-height:44px"><div class="t">Photos</div><div class="s">${esc(p.name)} · Dimensions stay on the picture.</div></button></li>`,
+   ]).join('')}</ul>` : '<p class="empty">Create a project first. The plan, the estimate, and photos live on it.</p>'}`;
+  app.querySelectorAll('[data-photos]').forEach(b => b.onclick = () => { sessionStorage.setItem('ml.tab.' + b.dataset.photos, 'ph'); location.hash = `#/p/${b.dataset.photos}`; });
+}
+function viewMore() {
+  app.innerHTML = `<h1>More</h1><p class="help">Settings, the Bluetooth lab, and a reminder of what each meter mode is for.</p>
+   <ul class="list">
+    <li class="item"><a class="main" href="#/settings"><div class="t">Settings</div><div class="s">Units, report branding, and the backup that stays on this phone.</div></a></li>
+    <li class="item"><a class="main" href="#/search"><div class="t">Search</div><div class="s">Find a reading in any project.</div></a></li>
+    <li class="item"><a class="main" href="#/ble"><div class="t">Bluetooth lab</div><div class="s">Why the S50 did or did not connect. Nothing here is written to the meter.</div></a></li>
+    <li class="item"><a class="main" href="#/audit"><div class="t">History</div><div class="s">What changed on this phone.</div></a></li>
+   </ul>
+   <h2>Meter modes</h2>
+   <ul class="list">${METER_MODES.map(m => `<li class="item"><button type="button" class="main" data-about="${m.id}" style="background:none;border:0;box-shadow:none;text-align:left;padding:0;min-height:44px"><div class="t">${esc(m.label)}</div><div class="s">${esc(m.when)}</div></button></li>`).join('')}</ul>`;
+  app.querySelectorAll('[data-about]').forEach(b => b.onclick = () => { measureMode = b.dataset.about; forceGuide = true; location.hash = '#/measure'; });
+}
+const ONBOARD_STEPS = [
+  { title: 'Connect your S50', body: 'This app is meant to be used with the meter over Bluetooth. Tap Connect and pick the S50. The name and status stay at the top of Measure.', action: 'connect', actionLabel: 'Connect' },
+  { title: 'Take a shot', body: 'Set the meter to distance and press its measure button. The number shows in large type. Area, volume, and Pythagoras are there when you need a surface, a volume, or a height you cannot shoot directly.', action: null },
+  { title: 'Save it to a project', body: 'Tap Save to project and pick the job, or make a new one. The shot stays on the phone with the plan and the materials.', action: null },
+];
+let onboardStep = 0;
+function maybeOnboarding() {
+  const host = $('#onboard'); if (!host) return;
+  if (onboardingDone(localStorage)) { host.hidden = true; host.innerHTML = ''; return; }
+  const step = ONBOARD_STEPS[onboardStep] || ONBOARD_STEPS[0];
+  host.hidden = false;
+  host.innerHTML = `<div class="card"><p class="s">Step ${onboardStep + 1} of ${ONBOARD_STEPS.length}</p><h2 style="margin-top:0;text-transform:none;letter-spacing:-.02em;font-size:1.35rem;color:var(--fg)">${esc(step.title)}</h2><p>${esc(step.body)}</p>
+   <div class="row">${step.action === 'connect' ? `<button type="button" class="primary" id="onConnect">Connect</button>` : ''}<button type="button" class="primary" id="onNext">${onboardStep === ONBOARD_STEPS.length - 1 ? 'Done' : 'Next'}</button><button type="button" id="onSkip">Skip</button></div></div>`;
+  $('#onSkip').onclick = () => { finishOnboarding(localStorage); host.hidden = true; host.innerHTML = ''; };
+  $('#onNext').onclick = () => {
+    if (onboardStep >= ONBOARD_STEPS.length - 1) { finishOnboarding(localStorage); host.hidden = true; host.innerHTML = ''; return; }
+    onboardStep += 1; maybeOnboarding();
+  };
+  $('#onConnect')?.addEventListener('click', () => { if (!isMeasureHash()) location.hash = '#/measure'; meter.connect('s50'); });
+}
+
 // ---------- Search (global) ----------
 const gf = {};
 function viewSearch() {
   const tags = [...new Set(db.measurements.flatMap(m => m.tags || []))].sort();
-  app.innerHTML = `<h1>Search all</h1><select id="fproj" class="no-print"><option value="">All projects</option>${db.projects.map(p => `<option value="${p.id}" ${p.id === gf.projectId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+  app.innerHTML = `<h1>Search</h1><p class="help">Find a reading by its label, note, or tag, in any project.</p><select id="fproj" class="no-print"><option value="">All projects</option>${db.projects.map(p => `<option value="${p.id}" ${p.id === gf.projectId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
    <label class="no-print"><input type="checkbox" id="favOnly" ${gf.fav ? 'checked' : ''} style="width:auto;min-height:0"> Favorites only</label>
    ${filterBar(gf, tags)}<div id="mlist"></div>`;
   const list = () => {
     let ms = filterMeasurements(db.measurements, gf); if (gf.fav) ms = ms.filter(m => m.favorite);
     ms.sort((a, b) => b.measuredAt.localeCompare(a.measuredAt));
-    $('#mlist').innerHTML = ms.length ? `<p class="s">${ms.length} result(s)</p><ul class="list">${ms.slice(0, 300).map(m => measItem(m, true)).join('')}</ul>` : `<p class="empty">No matches.</p>`;
+    $('#mlist').innerHTML = ms.length ? `<p class="s">${ms.length} result(s)</p><ul class="list">${ms.slice(0, 300).map(m => measItem(m, true)).join('')}</ul>` : `<p class="empty">${gf.q ? 'Nothing matches. Try a shorter label.' : 'Type a label, a note, or a tag.'}</p>`;
     bindMeasList(list);
   };
   bindFilter(gf, list); $('#fproj').onchange = e => { gf.projectId = e.target.value; list(); };
@@ -466,7 +533,7 @@ const CALCS = [
       if (!pcs.length) return ''; try { const b = calc.cutList(pcs, v.stock, v.kerf ?? 0.003175); return `${b.length} stock piece(s)<br>` + b.map((x, i) => `#${i + 1}: ${x.cuts.map(fl).join(' + ')} <span class="s">(offcut ${fl(x.left)})</span>`).join('<br>'); } catch (e) { return `<span class="bad">${esc(e.message)}</span>`; } }],
 ];
 function viewCalc() {
-  app.innerHTML = `<h1>Calculators</h1><p class="s">Type any unit (12' 6", 3.82 m…) or pick a saved measurement from the suggestions.</p>
+  app.innerHTML = `<h1>Calculators</h1><p class="help">Pitch, area, volume, and a cut list. Use these when you are not shooting the S50.</p><p class="s">Type any unit (12' 6", 3.82 m…) or pick a saved measurement from the suggestions.</p>
    ${CALCS.map(([id, t, f]) => `<details class="card" ${sessionStorage.getItem('ml.calc') === id ? 'open' : ''} data-c="${id}"><summary><b>${t}</b></summary><form class="grid2">${f()}</form><div class="out"></div><div class="row no-print"><select class="savep">${db.projects.filter(p => !p.archived).map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><button class="chip fix savec">Save to project</button></div></details>`).join('')}`;
   app.querySelectorAll('details').forEach(d => {
     const c = CALCS.find(x => x[0] === d.dataset.c), form = $('form', d), out = $('.out', d);
@@ -495,8 +562,8 @@ function viewCompare(q) {
   const label = new URLSearchParams(q || '').get('label') || '';
   const labels = comparableLabels(db.measurements);
   if (!label) {
-    app.innerHTML = `<h1>Compare</h1><p class="s">Same label across rooms, projects and time. Pick a label:</p><input id="cq" type="search" placeholder="Filter labels…">
-     <ul class="list" id="cl">${labels.map(l => `<li class="item"><a class="main" href="#/compare?label=${encodeURIComponent(l.label)}"><div class="t">${esc(l.label)}</div><div class="s">${l.n} reading(s) · ${l.projects} project(s)</div></a></li>`).join('') || '<p class="empty">No labelled readings yet.</p>'}</ul>`;
+    app.innerHTML = `<h1>Compare</h1><p class="help">See how one label changed across rooms, projects, and days.</p><input id="cq" type="search" placeholder="Filter labels…">
+     <ul class="list" id="cl">${labels.map(l => `<li class="item"><a class="main" href="#/compare?label=${encodeURIComponent(l.label)}"><div class="t">${esc(l.label)}</div><div class="s">${l.n} reading(s) · ${l.projects} project(s)</div></a></li>`).join('') || '<p class="empty">Save a labelled reading first. Then it shows up here.</p>'}</ul>`;
     $('#cq').oninput = e => app.querySelectorAll('#cl .item').forEach(li => (li.hidden = !li.textContent.toLowerCase().includes(e.target.value.toLowerCase())));
     return;
   }
@@ -531,16 +598,19 @@ let captureFlash = false;
 let liveFlash = false;
 let liveProgress = null;
 let liveAgoTimer = 0;
+let measureMode = 'distance';
+let forceGuide = false;
 const bleLog = [];
 let lastLabReading = null;
 let labCompact = true;
 const meter = createS50Link({
   scan: (onEvent, mode) => scan(onEvent, undefined, mode),
+  open: (onEvent, device) => openMeter(device, onEvent),
   explain: e => explainBleError(e, e?.step || 'requestDevice'),
 });
 
 function onLiveHash() {
-  if ((location.hash || '#/') !== '#/live') { clearInterval(liveAgoTimer); liveAgoTimer = 0; }
+  if (!isMeasureHash()) { clearInterval(liveAgoTimer); liveAgoTimer = 0; }
 }
 window.addEventListener('hashchange', onLiveHash);
 
@@ -549,7 +619,7 @@ function paintOpenScreen() {
   if (h.startsWith('#/capture')) {
     if (capture) captureRun();
     else if (!$('#cStart')) viewCapture(h.split('?')[1] || '');
-  } else if (h.split('?')[0] === '#/live') viewLive();
+  } else if (isMeasureHash(h)) viewLive();
   else if (h.split('?')[0] === '#/ble') refreshLab();
 }
 
@@ -582,7 +652,12 @@ function viewLive() {
     const warn = note ? `<p class="warn-inline">${esc(note)} <button type="button" data-keep-live="${esc(r.id)}">Keep</button> <button type="button" data-reshoot-live="${esc(r.id)}">Reshoot</button> ${drop}</p>` : '';
     return `<li class="item live-row"><div class="main"><div class="t">${esc(line)}</div><div class="when">${esc(new Date(r.at).toLocaleString())}${r.deviceName ? ` · ${esc(r.deviceName)}` : ''}</div>${warn}</div><button class="chip fix" data-save="${esc(r.id)}">Save</button></li>`;
   }).join('');
-  const connectLabel = link.phase === 'connecting' ? 'Connecting…' : link.phase === 'connected' ? 'Disconnect' : (link.name ? 'Reconnect' : 'Connect');
+  const lastMeter = loadLastMeter(localStorage);
+  const knownName = link.name || lastMeter?.name || '';
+  const connectLabel = link.phase === 'connecting' ? 'Connecting…' : link.phase === 'connected' ? 'Disconnect' : (knownName ? 'Reconnect' : 'Connect');
+  const modeInfo = modeById(measureMode);
+  const modeReading = liveHist.readings.find(r => matchesMode(r, measureMode));
+  const showGuide = forceGuide || modeNeedsIntro(measureMode, localStorage);
   const roomBtn = capture ? `Resume ${capture.roomName}` : 'Measure a room';
   const sw = repeatSettled && !liveRepeat.checked ? repeatSettled.warning : null;
   const spot = liveRepeat.on && !liveRepeat.checked ? liveSpotWarning(liveRepeat.shots) : null;
@@ -595,21 +670,37 @@ function viewLive() {
   const groupCard = !liveRepeat.on && shotsPer() > 1 ? `<div class="card"><p>${liveGroup.held ? 'Shots ready' : `Shot ${liveGroup.shots?.length || 0} of ${shotsPer()}`}</p>
     ${partial ? `<p class="s">${shotLine(partial)}</p>` : '<p class="s">Distance shots wait for the set, then the mean is saved. Area, volume, and Pythagoras stay one shot.</p>'}
     ${liveGroup.held ? `<p class="warn-inline">${esc(liveGroup.warning?.message || 'Shots differ')} <button type="button" id="bGrpKeep">Keep</button> <button type="button" id="bGrpReshoot">Reshoot</button>${liveGroup.warning?.code === 'shot-outlier' ? ' <button type="button" id="bGrpDrop">Drop</button>' : ''}</p>` : ''}</div>` : '';
+  const heroText = modeReading ? formatLiveReading(modeReading, unit(), db.settings.denom, ftDigits()).hero : (measureMode === 'distance' ? hero : '—');
+  const heroDetail = modeReading ? formatLiveReading(modeReading, unit(), db.settings.denom, ftDigits()).detail : '';
   app.innerHTML = `${capture ? `<p class="card banner info">Room in progress: ${esc(capture.roomName)}. <a href="#/capture">Resume</a></p>` : ''}
-   <p class="live-status"><span class="conn ${link.phase}" id="liveStatus">${esc(status)}</span></p>
-   ${link.error ? `<p class="s bad">${esc(link.error)}</p>` : ''}
-   <div class="live-hero${liveFlash ? ' flash' : ''}" id="liveHero">${esc(hero)}</div>
-   ${shown.detail ? `<p class="live-ago">${esc(shown.detail)}</p>` : ''}
-   <p class="live-ago" id="liveAgo">${liveProgress ? '' : (repeatSettled || partial || heldShown) ? '' : latest ? esc(agoText(latest.at)) : 'Press measure on the meter'}</p>
-   <div class="live-dock"><button class="primary" id="bLiveGo" ${link.phase === 'connecting' ? 'disabled' : ''}>${esc(connectLabel)}</button>${link.phase === 'disconnected' && link.error ? '<button id="bLiveAll">Show all devices</button>' : ''}</div>
+   <section class="card ble-hero" id="bleTop">
+    <p class="s">Bluetooth</p>
+    <p class="ble-name">${esc(knownName || 'No meter yet')}</p>
+    <span class="conn ${link.phase}" id="liveStatus">${esc(status)}</span>
+    ${link.battery != null ? `<p class="s">Battery ${link.battery}%</p>` : ''}
+    ${link.error ? `<p class="s bad">${esc(link.error)}</p>` : ''}
+    <button class="${link.phase === 'connected' ? '' : 'primary'} ble-go" id="bLiveGo" ${link.phase === 'connecting' ? 'disabled' : ''}>${esc(connectLabel)}</button>
+    ${link.phase === 'disconnected' && link.error ? '<button id="bLiveAll">Show all devices</button>' : ''}
+    <p class="help">${link.phase === 'connected' ? 'Press measure on the meter. The number lands below.' : 'Connect the S50, then press measure on the meter.'}</p>
+   </section>
+   <div class="modes" role="tablist">${METER_MODES.map(m => `<button type="button" class="chip ${m.id === measureMode ? 'primary' : ''}" data-mode="${m.id}">${esc(m.label)}</button>`).join('')}<button type="button" class="chip fix" id="modeInfo" aria-label="What this mode is for">${icon.info || 'Info'}</button></div>
+   ${showGuide ? `<div class="card guide"><h2 style="margin-top:0;text-transform:none;letter-spacing:-.02em;font-size:1.15rem;color:var(--fg)">${esc(modeInfo.label)}</h2>${modeInfo.diagram}<p>${esc(modeInfo.what)}</p><p>${esc(modeInfo.when)}</p><p class="s">${esc(modeInfo.shots)}</p><button type="button" class="primary" id="guideDismiss">Got it</button></div>` : ''}
+   <div class="live-hero${liveFlash ? ' flash' : ''}" id="liveHero">${esc(heroText)}</div>
+   ${heroDetail ? `<p class="live-ago">${esc(heroDetail)}</p>` : `<p class="help">${esc(modeInfo.shots)}</p>`}
+   <p class="live-ago" id="liveAgo">${liveProgress ? '' : (measureMode === 'distance' && (repeatSettled || partial || heldShown)) ? '' : modeReading ? esc(agoText(modeReading.at)) : 'Press measure on the meter'}</p>
+   <button class="primary" id="saveHero" ${modeReading ? '' : 'disabled'} style="width:100%;min-height:56px">Save to project</button>
    ${repeatCard}
    ${groupCard}
-   <button id="bRoom" style="width:100%;min-height:56px;margin-bottom:.6rem">${esc(roomBtn)}</button>
+   <button id="bRoom" style="width:100%;min-height:56px;margin:.6rem 0">${esc(roomBtn)}</button>
    <h2>Recent</h2>
-   ${rows ? `<ul class="list">${rows}</ul>` : '<p class="empty">No readings yet.</p>'}
+   ${rows ? `<ul class="list">${rows}</ul>` : '<p class="empty">No shots yet. Connect the S50 and press measure, then save the number to a project.</p>'}
    ${rows ? '<button class="danger" id="bLiveClear">Clear history</button>' : ''}`;
   liveFlash = false;
   $('#bLiveGo').onclick = () => { if (meter.state().phase === 'connected') meter.disconnect(); else meter.connect('s50'); };
+  app.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { measureMode = b.dataset.mode; forceGuide = false; viewLive(); });
+  $('#modeInfo')?.addEventListener('click', () => { forceGuide = true; viewLive(); });
+  $('#guideDismiss')?.addEventListener('click', () => { markModeSeen(measureMode, localStorage); forceGuide = false; viewLive(); });
+  $('#saveHero')?.addEventListener('click', () => { if (modeReading) saveLiveRow(modeReading.id); });
   $('#bRoom').onclick = () => { location.hash = '#/capture'; };
   $('#bLiveAll')?.addEventListener('click', () => meter.connect('all'));
   $('#bRepeat').onchange = e => { liveRepeat = { ...liveRepeat, on: e.target.checked }; savePacked(); viewLive(); };
@@ -668,7 +759,7 @@ function viewLive() {
   clearInterval(liveAgoTimer);
   liveAgoTimer = setInterval(() => {
     const el = $('#liveAgo'); const top = liveHist.readings[0];
-    if (!el || !top || (location.hash || '#/') !== '#/live') return;
+    if (!el || !top || !isMeasureHash()) return;
     el.textContent = agoText(top.at);
   }, 1000);
 }
@@ -1134,6 +1225,8 @@ function takeLiveDistance(row) {
   savePacked();
 }
 function handleMeterEvent(e) {
+  if (meter.state().connected) rememberMeter(meter.state(), localStorage);
+  paintBleChip();
   if (e.t !== 'state') {
     bleLog.push({ at: now(), ...e });
     if (bleLog.length > 800) bleLog.splice(0, bleLog.length - 800);
@@ -1193,6 +1286,7 @@ function viewEstimate(projectId) {
   const rooms = db.rooms.filter(r => r.projectId === projectId);
   const lenField = (id, label, meters) => `<div><label>${label}</label><input id="${id}" value="${esc(meters ? fl(meters) : '')}" inputmode="decimal"></div>`;
   app.innerHTML = `<p class="s"><a href="#/p/${projectId}">← ${esc(p.name)}</a></p><h1>Materials</h1>
+   <p class="help">Paint, drywall, flooring, and trim from a room you already measured.</p>
    <p class="s">Works offline. Ask Grok is optional and sends only this estimate.</p>
    <label>Room</label><select id="estRoom"><option value="">Type the size</option>${rooms.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select>
    <div class="grid2">${lenField('eL', 'Length', null)}${lenField('eW', 'Width', null)}${lenField('eH', 'Height', null)}</div>
@@ -1295,7 +1389,7 @@ function viewEstimate(projectId) {
 // ---------- Settings / data ----------
 function viewSettings() {
   const s = db.settings; const bytes = (localStorage.getItem('measureledger.v1') || '').length;
-  app.innerHTML = `<h1>Settings & data</h1><p class="s">${esc(appVersionLabel())}</p>
+  app.innerHTML = `<h1>Settings & data</h1><p class="help">Units, how the PDF looks, and the backup that stays on this phone.</p><p class="s">${esc(appVersionLabel())}</p>
   <div class="card"><label>Theme</label><select id="theme">${[['dark', 'Dark'], ['light', 'Light'], ['contrast', 'High contrast (outdoor)']].map(([v, l]) => `<option value="${v}" ${v === s.theme ? 'selected' : ''}>${l}</option>`).join('')}</select>
    <label>Display units</label><select id="unit">${UNITS.map(([v, l]) => `<option value="${v}" ${v === s.unit ? 'selected' : ''}>${l}</option>`).join('')}</select>
    <label>Fraction precision (ft-in)</label><select id="denom">${[2, 4, 8, 16, 32].map(d => `<option ${d === s.denom ? 'selected' : ''}>${d}</option>`).join('')}</select>
@@ -1366,7 +1460,7 @@ async function restoreFile(text) {
   if (!(await confirmBox('Replace ALL current data with this backup?', 'Replace'))) return;
   db = migrate(obj.data || obj); let nm = 0;
   if (Array.isArray(obj.media)) { try { nm = await importMedia(media, obj.media, { replace: true }); } catch (e) { console.error(e); toast('Media restore failed'); } }
-  log(db, 'restore', 'db', '', `Restored backup (${db.projects.length} projects, ${db.measurements.length} measurements, ${nm} media)`); persist(); toast('Restored'); location.hash = '#/'; render();
+  log(db, 'restore', 'db', '', `Restored backup (${db.projects.length} projects, ${db.measurements.length} measurements, ${nm} media)`); persist(); toast('Restored'); location.hash = '#/projects'; render();
 }
 function viewAudit() {
   app.innerHTML = `<h1>Audit trail</h1><a href="#/settings">← Settings</a>${db.audit.length ? `<table><tr><th>When</th><th>Project</th><th>Change</th></tr>${db.audit.slice(0, 500).map(a => `<tr><td>${new Date(a.at).toLocaleString()}</td><td>${esc(proj(a.projectId)?.name || '')}</td><td>${esc(a.summary)}</td></tr>`).join('')}</table>` : '<p class="empty">No changes yet.</p>'}`;
@@ -1374,6 +1468,22 @@ function viewAudit() {
 
 // ---------- boot ----------
 meter.subscribe(handleMeterEvent);
+$('#bleChip')?.addEventListener('click', e => {
+  if (isMeasureHash() && $('#bleTop')) { e.preventDefault(); $('#bleTop').scrollIntoView({ behavior: 'smooth' }); }
+});
+async function tryAutoReconnect() {
+  if (meter.state().phase !== 'disconnected') return;
+  const last = loadLastMeter(localStorage);
+  if (!last) return;
+  const api = globalThis.navigator?.bluetooth;
+  if (typeof api?.getDevices !== 'function') return;
+  let devices = [];
+  try { devices = await api.getDevices(); } catch { return; }
+  const dev = pickReconnectTarget(devices, last);
+  if (!dev) return;
+  meter.reconnect(dev, { quiet: true });
+}
+tryAutoReconnect();
 $('#unitBtn').onclick = () => { const i = UNITS.findIndex(u => u[0] === unit()); db.settings.unit = UNITS[(i + 1) % UNITS.length][0]; persist(); render(); };
 window.addEventListener('storage', e => { if (e.key === 'measureledger.v1') { db = load(); render(); } });
 render();
