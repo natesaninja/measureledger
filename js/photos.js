@@ -17,7 +17,7 @@ export async function mediaSection(ctx, el, { projectId, measurementId = null, c
    ${canRec ? `<button type="button" class="fix" data-rec>${icon.mic} Voice note</button>` : `<span class="s">Voice notes not supported in this browser</span>`}</div>
    <div class="thumbs">${photos.map(p => `<figure class="thumb"><img src="${urlFor(p)}" alt="${esc(p.name || 'photo')}" data-open="${p.id}" loading="lazy">${p.annotations?.length ? `<span class="badge">${p.annotations.length}</span>` : ''}<figcaption>${esc(measLabel(ctx, p) || p.name || '')}</figcaption></figure>`).join('')}</div>
    ${audio.map(a => `<div class="row audio"><audio controls preload="none" src="${urlFor(a)}"></audio><span class="s fix">${a.createdAt.slice(0, 16).replace('T', ' ')}${!measurementId && a.measurementId ? ' · ' + esc(measLabel(ctx, a)) : ''}</span><button type="button" class="chip danger fix" data-delaudio="${a.id}" aria-label="Delete">${icon.close}</button></div>`).join('')}
-   ${!photos.length && !audio.length && !compact ? '<p class="s">No photos or voice notes yet.</p>' : ''}`;
+   ${!photos.length && !audio.length && !compact ? '<p class="empty">Add a photo of the job. A dimension line stays on the picture and the original file is left alone.</p>' : ''}`;
   const refresh = () => mediaSection(ctx, el, { projectId, measurementId, compact });
   el.querySelector('[data-addphoto]').onchange = async e => {
     for (const f of e.target.files) {

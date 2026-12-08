@@ -16,18 +16,19 @@ export function routeMeterReading(row, { captureActive = false, history, push, o
   return { dest: 'history', history: push ? push(history, row) : history };
 }
 
-export function createS50Link({ scan, explain = e => ({ message: e?.message || 'Could not connect.', code: e?.code }) } = {}) {
+export function createS50Link({ scan, open, explain = e => ({ message: e?.message || 'Could not connect.', code: e?.code }) } = {}) {
   if (typeof scan !== 'function') throw new Error('createS50Link needs a scan function');
   let session = null;
   let phase = 'disconnected';
   let name = '';
   let id = '';
   let error = '';
+  let battery = null;
   let generation = 0;
   const subscribers = new Set();
 
   function state() {
-    return { phase, name, id, error, connected: phase === 'connected' };
+    return { phase, name, id, error, battery, connected: phase === 'connected' };
   }
   function emit(event) {
     const snap = state();
@@ -49,6 +50,7 @@ export function createS50Link({ scan, explain = e => ({ message: e?.message || '
     const onEvent = e => {
       if (mine !== generation) return;
       if (e?.t === 'device') { picked = true; name = e.name || name; id = e.id || id; }
+      if (e?.battery != null) battery = e.battery;
       if (e?.t === 'disconnected') { phase = 'disconnected'; session = null; error = ''; }
       emit(e);
     };
@@ -75,6 +77,45 @@ export function createS50Link({ scan, explain = e => ({ message: e?.message || '
     return state();
   }
 
+  async function reconnect(device, { quiet = false } = {}) {
+    if (!device || typeof open !== 'function') return state();
+    const mine = ++generation;
+    phase = 'connecting';
+    error = '';
+    emit({ t: 'state' });
+    try { session?.disconnect(); } catch { /* already gone */ }
+    session = null;
+    const onEvent = e => {
+      if (mine !== generation) return;
+      if (e?.t === 'device') { name = e.name || name; id = e.id || id; }
+      if (e?.battery != null) battery = e.battery;
+      if (e?.t === 'disconnected') { phase = 'disconnected'; session = null; error = ''; }
+      emit(e);
+    };
+    try {
+      const sess = await open(onEvent, device);
+      if (mine !== generation) {
+        try { sess?.disconnect(); } catch { /* replaced */ }
+        return state();
+      }
+      session = sess;
+      phase = 'connected';
+      name = sess?.device?.name || device.name || name || 'meter';
+      id = sess?.device?.id || device.id || id;
+      error = '';
+    } catch (e) {
+      if (mine !== generation) return state();
+      session = null;
+      phase = 'disconnected';
+      if (!quiet) {
+        const info = explain(e) || {};
+        error = info.message || 'Could not reconnect.';
+      } else error = '';
+    }
+    emit({ t: 'state' });
+    return state();
+  }
+
   function disconnect() {
     generation++;
     const prev = session;
@@ -85,5 +126,5 @@ export function createS50Link({ scan, explain = e => ({ message: e?.message || '
     emit({ t: 'disconnected', step: 'gatt.disconnect', msg: 'Disconnected.' });
   }
 
-  return { connect, disconnect, subscribe, state, subscriberCount: () => subscribers.size };
+  return { connect, reconnect, disconnect, subscribe, state, subscriberCount: () => subscribers.size };
 }

@@ -341,6 +341,34 @@ export async function scan(log = () => {}, env = currentBleEnv(), mode = 'all') 
       catch (e2) { abortScan(log, e2, 'requestDevice', null); }
     } else abortScan(log, e, 'requestDevice', null);
   }
+  return openMeter(dev, log);
+}
+
+export const BATTERY_LEVEL_UUID = '00002a19-0000-1000-8000-00805f9b34fb';
+
+/** Battery Level is one byte, 0–100. Anything else is not a percentage. */
+export function parseBatteryLevel(view) {
+  if (!view || typeof view.getUint8 !== 'function' || view.byteLength < 1) return null;
+  const n = view.getUint8(0);
+  return n <= 100 ? n : null;
+}
+
+/** A previously permitted device, preferring the last id, then the last name, then an S50-like name. */
+export function pickReconnectTarget(devices, last) {
+  const list = Array.isArray(devices) ? devices.filter(Boolean) : [];
+  if (last?.id) {
+    const byId = list.find(d => d.id === last.id);
+    if (byId) return byId;
+  }
+  if (last?.name) {
+    const byName = list.find(d => d.name === last.name);
+    if (byName) return byName;
+  }
+  return list.find(d => /^(S50_|S50\b|Mileseey|MS)/i.test(d.name || '')) || null;
+}
+
+/** GATT setup after a device is already chosen. Same reads and notifications as a fresh scan. Nothing is written. */
+export async function openMeter(dev, log = () => {}) {
   const deviceInfo = { name: dev?.name || '', id: dev?.id || '' };
   log({ t: 'device', step: 'requestDevice', name: deviceInfo.name, id: deviceInfo.id, msg: `Device selected: ${deviceInfo.name || '(no name)'} (${deviceInfo.id || 'no id'})` });
   dev.addEventListener?.('gattserverdisconnected', () => log({
@@ -380,7 +408,8 @@ export async function scan(log = () => {}, env = currentBleEnv(), mode = 'all') 
       if (c.properties?.read && cu !== S50_FFF1) {
         try {
           const v = await c.readValue();
-          log({ t: 'read', step: 'readValue', uuid: c.uuid, hex: toHex(v), ascii: asciiOf(v), name: deviceInfo.name, id: deviceInfo.id });
+          const battery = cu === BATTERY_LEVEL_UUID ? parseBatteryLevel(v) : null;
+          log({ t: 'read', step: 'readValue', uuid: c.uuid, hex: toHex(v), ascii: asciiOf(v), name: deviceInfo.name, id: deviceInfo.id, ...(battery != null ? { battery } : {}) });
         } catch (e) {
           const rec = bleErrorRecord(e, 'readValue', deviceInfo);
           rec.uuid = c.uuid;

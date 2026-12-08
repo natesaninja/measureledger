@@ -94,7 +94,35 @@ a { color: var(--acc); text-underline-offset: .15em }
 .bar nav a.on { color: var(--fg); background: var(--fill) }
 #unitBtn { flex: 0 0 auto; white-space: nowrap; min-width: 4.5rem }
 
-main { max-width: 860px; margin: 0 auto; padding: var(--s4) var(--s4) var(--s6) }
+main { max-width: 860px; margin: 0 auto; padding: var(--s4) var(--s4) calc(5.5rem + env(safe-area-inset-bottom)) }
+.help { color: var(--mut); margin: 0 0 var(--s3); font-size: .95rem }
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+  display: flex; gap: 2px;
+  padding: 4px 6px calc(4px + env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  -webkit-backdrop-filter: saturate(1.4) blur(18px);
+  backdrop-filter: saturate(1.4) blur(18px);
+  border-top: 1px solid var(--line);
+}
+.tabbar a {
+  flex: 1; min-height: 44px; min-width: 44px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  text-decoration: none; color: var(--mut); font-size: .68rem; font-weight: 650; border-radius: 12px;
+}
+.tabbar a .ico, .tabbar a svg { width: 22px; height: 22px; display: block }
+.tabbar a.on { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent) }
+.chip-link { min-height: 44px; padding: 0 .7rem; text-decoration: none; color: var(--fg); font-size: .8rem; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ble-hero .ble-name { font-size: 1.35rem; font-weight: 700; letter-spacing: -.03em; margin: 0 0 var(--s2) }
+.ble-hero .ble-go { width: 100%; min-height: 56px; font-size: 1.08rem; margin-top: var(--s3) }
+.modes { display: flex; flex-wrap: wrap; gap: var(--s2); margin: var(--s3) 0 }
+.diagram { width: 100%; height: 88px; margin: var(--s2) 0; color: var(--acc) }
+.onboard {
+  position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end;
+  background: rgba(0, 0, 0, .48); padding: 0;
+}
+.onboard[hidden] { display: none }
+.onboard .card { width: 100%; margin: 0; border-radius: var(--r-lg) var(--r-lg) 0 0; padding-bottom: calc(var(--s4) + env(safe-area-inset-bottom)); box-shadow: var(--sh3) }
 h1 { font-size: 1.65rem; font-weight: 700; letter-spacing: -.03em; margin: var(--s2) 0 var(--s4); line-height: 1.15 }
 h2 { font-size: .75rem; font-weight: 650; margin: var(--s5) 0 var(--s2); color: var(--mut); text-transform: uppercase; letter-spacing: .08em }
 
@@ -130,6 +158,7 @@ label { display: block; font-size: .82rem; font-weight: 600; color: var(--mut); 
 .item { display: flex; gap: var(--s3); align-items: center; padding: .8rem .9rem; margin: 0; background: transparent; border: 0; border-radius: 0; border-bottom: 1px solid var(--line) }
 .item:last-child { border-bottom: 0 }
 .item .main { flex: 1; min-width: 0; text-decoration: none; color: var(--fg) }
+.item button.main { display: flex; flex-direction: column; align-items: flex-start; width: 100%; white-space: normal }
 .item .t { font-weight: 650; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis }
 .s, .item .s { font-size: .84rem; color: var(--mut); margin-top: 2px }
 .val { font-weight: 650; font-size: 1.05rem; letter-spacing: -.02em; white-space: nowrap; font-variant-numeric: tabular-nums }
@@ -166,7 +195,7 @@ dialog[open] { animation: sheet .28s ease }
 }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0) }
 .fab {
-  position: fixed; right: 1rem; bottom: calc(1rem + env(safe-area-inset-bottom));
+  position: fixed; right: 1rem; bottom: calc(4.6rem + env(safe-area-inset-bottom));
   border-radius: 999px; min-height: 56px; min-width: 56px; padding: 0 1.15rem; box-shadow: var(--sh2); z-index: 6;
 }
 
@@ -236,8 +265,8 @@ label:has(input[type=checkbox]) { display: flex; align-items: center; min-height
 .warn-inline { font-size: .9rem; line-height: 1.35; margin: var(--s2) 0; padding: var(--s3); border-radius: var(--r-sm); background: var(--warn-bg); color: var(--fg) }
 .warn-inline button { min-height: 44px; margin: var(--s2) var(--s2) 0 0 }
 .live-dock {
-  position: sticky; bottom: 0; z-index: 4; display: flex; gap: var(--s2);
-  padding: var(--s3) 0 calc(var(--s3) + env(safe-area-inset-bottom));
+  position: sticky; bottom: calc(4.2rem + env(safe-area-inset-bottom)); z-index: 4; display: flex; gap: var(--s2);
+  padding: var(--s3) 0 var(--s2);
   background: linear-gradient(transparent, var(--bg) 28%);
 }
 .live-dock button { flex: 1; min-height: 56px; font-size: 1.05rem }
@@ -253,7 +282,7 @@ label:has(input[type=checkbox]) { display: flex; align-items: center; min-height
   *, *::before, *::after { animation: none !important; transition: none !important }
 }
 @media print {
-  .no-print, .bar, .fab { display: none !important }
+  .no-print, .bar, .fab, .tabbar, .onboard { display: none !important }
   body { background: #fff; color: #000 }
   main { max-width: none }
   :root, [data-theme] { --fg: #000; --card: #fff; --line: #ccc; --mut: #333; --bg: #fff }
