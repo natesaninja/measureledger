@@ -14,6 +14,7 @@ import { dropOutlier, isRepeatableDistance, liveSpotWarning, pushDistance, pushR
 import { APP_VERSION, appVersionLabel, updateHint } from './version.js';
 import { icon } from './icons.js';
 import { finishOnboarding, loadLastMeter, markModeSeen, matchesMode, modeById, modeNeedsIntro, MODES as METER_MODES, onboardingDone, rememberMeter, tabFor } from './guide.js';
+import { acceptShot, createJob, JOBS, jobById, jobResult, jobSentences, jobStep, redoShot } from './jobs.js';
 import { toCSV, parseImport } from './csv.js';
 import { estimateRoom, DOOR_W_M, DOOR_H_M, WINDOW_W_M, WINDOW_H_M, DEFAULT_COATS, DEFAULT_COVERAGE_SQFT, DEFAULT_WASTE, TILE_WASTE } from './estimate.js';
 import { askGrok, clearGrokKey, grokBrief, loadGrokKey, saveGrokKey } from './grok.js';
@@ -130,7 +131,7 @@ function viewProjects() {
   <div class="row"><h1>Projects</h1><button class="primary fix" id="newP">New project</button></div>
   <p class="help">A project holds the shots, the plan, and the materials for one job.</p>
   <input id="projFind" type="search" placeholder="Find a project or a reading" value="">
-  ${act.length ? `<ul class="list" id="projList">${act.map(projectItem).join('')}</ul>` : `<p class="empty">No projects yet. Create one, take a shot on Measure, then save it here.</p>`}
+  ${act.length ? `<ul class="list" id="projList">${act.map(projectItem).join('')}</ul>` : `<p class="empty">No projects yet. On Measure, tap Wall or length, take a shot, then tap Save to project.</p>`}
   ${arch.length ? `<button class="chip" id="togArch">${showArch ? 'Hide' : 'Show'} archived (${arch.length})</button>${showArch ? `<ul class="list">${arch.map(projectItem).join('')}</ul>` : ''}` : ''}`;
   $('#newP').onclick = newProjectDlg;
   $('#projFind')?.addEventListener('input', e => {
@@ -452,21 +453,26 @@ function viewTools() {
   app.querySelectorAll('[data-photos]').forEach(b => b.onclick = () => { sessionStorage.setItem('ml.tab.' + b.dataset.photos, 'ph'); location.hash = `#/p/${b.dataset.photos}`; });
 }
 function viewMore() {
-  app.innerHTML = `<h1>More</h1><p class="help">Settings, the Bluetooth lab, and a reminder of what each meter mode is for.</p>
+  app.innerHTML = `<h1>More</h1><p class="help">Settings for this phone. The extra tools are under Advanced.</p>
    <ul class="list">
-    <li class="item"><a class="main" href="#/settings"><div class="t">Settings</div><div class="s">Units, report branding, and the backup that stays on this phone.</div></a></li>
+    <li class="item"><a class="main" href="#/settings"><div class="t">Settings</div><div class="s">Units, how reports look, and the backup that stays on this phone.</div></a></li>
     <li class="item"><a class="main" href="#/search"><div class="t">Search</div><div class="s">Find a reading in any project.</div></a></li>
-    <li class="item"><a class="main" href="#/ble"><div class="t">Bluetooth lab</div><div class="s">Why the S50 did or did not connect. Nothing here is written to the meter.</div></a></li>
-    <li class="item"><a class="main" href="#/audit"><div class="t">History</div><div class="s">What changed on this phone.</div></a></li>
    </ul>
-   <h2>Meter modes</h2>
-   <ul class="list">${METER_MODES.map(m => `<li class="item"><button type="button" class="main" data-about="${m.id}" style="background:none;border:0;box-shadow:none;text-align:left;padding:0;min-height:44px"><div class="t">${esc(m.label)}</div><div class="s">${esc(m.when)}</div></button></li>`).join('')}</ul>`;
-  app.querySelectorAll('[data-about]').forEach(b => b.onclick = () => { measureMode = b.dataset.about; forceGuide = true; location.hash = '#/measure'; });
+   <h2>Advanced</h2>
+   <ul class="list">
+    <li class="item"><a class="main" href="#/measure?advanced=1"><div class="t">Meter modes and recent shots</div><div class="s">Distance, area, volume, Pythagoras, repeat-and-average, and the shot list.</div></a></li>
+    <li class="item"><button type="button" class="main" id="moreQuick" style="background:none;border:0;box-shadow:none;text-align:left;padding:0;min-height:44px"><div class="t">Quick measure</div><div class="s">One plain distance shot.</div></button></li>
+    <li class="item"><a class="main" href="#/compare"><div class="t">Compare</div><div class="s">How one label changed over time.</div></a></li>
+    <li class="item"><a class="main" href="#/ble"><div class="t">Bluetooth lab</div><div class="s">Why the meter did or did not connect. Nothing here is written to the meter.</div></a></li>
+    <li class="item"><a class="main" href="#/audit"><div class="t">History</div><div class="s">What changed on this phone.</div></a></li>
+    <li class="item"><a class="main" href="#/settings"><div class="t">Shots per reading</div><div class="s">Average 2 or 3 presses. It is in Settings.</div></a></li>
+   </ul>`;
+  $('#moreQuick').onclick = () => { activeJob = createJob('quick'); location.hash = '#/measure'; };
 }
 const ONBOARD_STEPS = [
-  { title: 'Connect your S50', body: 'This app is meant to be used with the meter over Bluetooth. Tap Connect and pick the S50. The name and status stay at the top of Measure.', action: 'connect', actionLabel: 'Connect' },
-  { title: 'Take a shot', body: 'Set the meter to distance and press its measure button. The number shows in large type. Area, volume, and Pythagoras are there when you need a surface, a volume, or a height you cannot shoot directly.', action: null },
-  { title: 'Save it to a project', body: 'Tap Save to project and pick the job, or make a new one. The shot stays on the phone with the plan and the materials.', action: null },
+  { title: 'Connect your S50', body: 'Turn the meter on. Tap Connect and pick it from the list. The name and status stay at the top of Measure.', action: 'connect', actionLabel: 'Connect' },
+  { title: 'Pick Wall or length', body: 'That is the easiest first job. Aim at the far end of a wall and press the button on the meter. The app tells you the next step.', action: null },
+  { title: 'Save it to a project', body: 'Tap Save to project and pick the job, or make a new one. Flooring, paint, and concrete are other choices on the same screen.', action: null },
 ];
 let onboardStep = 0;
 function maybeOnboarding() {
@@ -600,6 +606,8 @@ let liveProgress = null;
 let liveAgoTimer = 0;
 let measureMode = 'distance';
 let forceGuide = false;
+let activeJob = null;
+let jobAfterSave = null;
 const bleLog = [];
 let lastLabReading = null;
 let labCompact = true;
@@ -672,38 +680,70 @@ function viewLive() {
     ${liveGroup.held ? `<p class="warn-inline">${esc(liveGroup.warning?.message || 'Shots differ')} <button type="button" id="bGrpKeep">Keep</button> <button type="button" id="bGrpReshoot">Reshoot</button>${liveGroup.warning?.code === 'shot-outlier' ? ' <button type="button" id="bGrpDrop">Drop</button>' : ''}</p>` : ''}</div>` : '';
   const heroText = modeReading ? formatLiveReading(modeReading, unit(), db.settings.denom, ftDigits()).hero : (measureMode === 'distance' ? hero : '—');
   const heroDetail = modeReading ? formatLiveReading(modeReading, unit(), db.settings.denom, ftDigits()).detail : '';
-  app.innerHTML = `${capture ? `<p class="card banner info">Room in progress: ${esc(capture.roomName)}. <a href="#/capture">Resume</a></p>` : ''}
+  const advanced = /(?:^|&)advanced=1(?:&|$)/.test((location.hash.split('?')[1] || ''));
+  const jobSentence = (result) => jobSentences(result, {
+    length: m => fl(m),
+    area: m2 => formatArea(m2, unit(), disp()),
+    volume: m3 => formatVolume(m3, unit(), disp()),
+  }).join(' ');
+  const chooser = `<h2 style="text-transform:none;letter-spacing:-.02em;font-size:1.25rem;color:var(--fg)">What are you measuring?</h2>
+   <div class="job-grid">${JOBS.filter(j => j.id !== 'quick').map(j => `<button type="button" class="job" data-job="${j.id}">${j.diagram}<span class="job-title">${esc(j.title)}</span><span class="s">${esc(j.blurb)}</span></button>`).join('')}</div>
+   <button type="button" id="jobQuick">Quick measure</button>
+   <p class="s"><a href="#/measure?advanced=1">Advanced measure</a></p>`;
+  const step = activeJob && jobStep(activeJob);
+  const spec = activeJob && jobById(activeJob.id);
+  const stepCard = step ? `<p class="step-kicker">Step ${step.number} of ${step.total}</p><h1>${esc(spec.title)}</h1><p class="step-prompt">${esc(step.prompt)}</p>${spec.diagram}<p class="help">${esc(step.hint)}</p><button type="button" id="jobType">Type the number</button><div id="jobEntry" hidden><label>Type what you measured</label><input id="jobLen" inputmode="decimal" placeholder="12 ft or 3.6 m"><button type="button" class="primary" id="jobUse">Use this number</button></div><div class="row"><button type="button" id="jobRedo">Redo</button><button type="button" id="jobBack">Choose something else</button></div>` : '';
+  const doneResult = activeJob?.done ? jobResult(activeJob) : null;
+  const resultCard = doneResult ? `<h1>${esc(doneResult.title)}</h1><p class="result-line">${esc(jobSentence(doneResult))}</p>${spec?.diagram || ''}<button type="button" class="primary" id="jobSave" style="width:100%;min-height:56px">Save to project</button>${doneResult.materials ? '<button type="button" id="jobMaterials" style="width:100%;min-height:56px">Get materials list</button>' : ''}<button type="button" id="jobBack">Measure something else</button><button type="button" id="jobRedo">Redo last shot</button>` : '';
+  const advancedBody = `<div class="modes" role="tablist">${METER_MODES.map(m => `<button type="button" class="chip ${m.id === measureMode ? 'primary' : ''}" data-mode="${m.id}">${esc(m.label)}</button>`).join('')}<button type="button" class="chip fix" id="modeInfo" aria-label="What this mode is for">${icon.info}</button></div>
+   ${showGuide ? `<div class="card guide"><h2 style="margin-top:0;text-transform:none;letter-spacing:-.02em;font-size:1.15rem;color:var(--fg)">${esc(modeInfo.label)}</h2>${modeInfo.diagram}<p>${esc(modeInfo.what)}</p><p>${esc(modeInfo.when)}</p><p class="s">${esc(modeInfo.shots)}</p><button type="button" class="primary" id="guideDismiss">Got it</button></div>` : ''}
+   <div class="live-hero${liveFlash ? ' flash' : ''}" id="liveHero">${esc(heroText)}</div>
+   ${heroDetail ? `<p class="live-ago">${esc(heroDetail)}</p>` : `<p class="help">${esc(modeInfo.shots)}</p>`}
+   <p class="live-ago" id="liveAgo">${liveProgress ? '' : (measureMode === 'distance' && (repeatSettled || partial || heldShown)) ? '' : modeReading ? esc(agoText(modeReading.at)) : 'Press the button on your meter'}</p>
+   <button class="primary" id="saveHero" ${modeReading ? '' : 'disabled'} style="width:100%;min-height:56px">Save to project</button>
+   ${repeatCard}
+   ${groupCard}
+   <button id="bRoom" style="width:100%;min-height:56px;margin:.6rem 0">${esc(roomBtn)}</button>
+   <p class="s"><a href="#/measure">Back to What are you measuring?</a></p>
+   <h2>Recent</h2>
+   ${rows ? `<ul class="list">${rows}</ul>` : '<p class="empty">No shots yet. Pick Wall or length, connect the meter, and press its button.</p>'}
+   ${rows ? '<button class="danger" id="bLiveClear">Clear history</button>' : ''}`;
+  const guidedBody = activeJob?.done ? resultCard : activeJob ? stepCard : chooser;
+  app.innerHTML = `${capture ? `<p class="card banner info">A room walk-through is still open. <a href="#/capture">Resume</a></p>` : ''}
    <section class="card ble-hero" id="bleTop">
     <p class="s">Bluetooth</p>
     <p class="ble-name">${esc(knownName || 'No meter yet')}</p>
     <span class="conn ${link.phase}" id="liveStatus">${esc(status)}</span>
     ${link.battery != null ? `<p class="s">Battery ${link.battery}%</p>` : ''}
     ${link.error ? `<p class="s bad">${esc(link.error)}</p>` : ''}
-    <button class="${link.phase === 'connected' ? '' : 'primary'} ble-go" id="bLiveGo" ${link.phase === 'connecting' ? 'disabled' : ''}>${esc(connectLabel)}</button>
+    <button class="${link.phase === 'connected' || activeJob?.done ? '' : 'primary'} ble-go" id="bLiveGo" ${link.phase === 'connecting' ? 'disabled' : ''}>${esc(connectLabel)}</button>
     ${link.phase === 'disconnected' && link.error ? '<button id="bLiveAll">Show all devices</button>' : ''}
-    <p class="help">${link.phase === 'connected' ? 'Press measure on the meter. The number lands below.' : 'Connect the S50, then press measure on the meter.'}</p>
+    <p class="help">${link.phase === 'connected' ? 'Press the button on your meter. The number shows up below.' : 'Turn on your S50 and tap Connect.'}</p>
+    ${link.phase === 'disconnected' && link.error ? '<p class="help">Stand close to the meter. If another phone app is connected to it, close that app, then tap Connect again.</p>' : ''}
    </section>
-   <div class="modes" role="tablist">${METER_MODES.map(m => `<button type="button" class="chip ${m.id === measureMode ? 'primary' : ''}" data-mode="${m.id}">${esc(m.label)}</button>`).join('')}<button type="button" class="chip fix" id="modeInfo" aria-label="What this mode is for">${icon.info || 'Info'}</button></div>
-   ${showGuide ? `<div class="card guide"><h2 style="margin-top:0;text-transform:none;letter-spacing:-.02em;font-size:1.15rem;color:var(--fg)">${esc(modeInfo.label)}</h2>${modeInfo.diagram}<p>${esc(modeInfo.what)}</p><p>${esc(modeInfo.when)}</p><p class="s">${esc(modeInfo.shots)}</p><button type="button" class="primary" id="guideDismiss">Got it</button></div>` : ''}
-   <div class="live-hero${liveFlash ? ' flash' : ''}" id="liveHero">${esc(heroText)}</div>
-   ${heroDetail ? `<p class="live-ago">${esc(heroDetail)}</p>` : `<p class="help">${esc(modeInfo.shots)}</p>`}
-   <p class="live-ago" id="liveAgo">${liveProgress ? '' : (measureMode === 'distance' && (repeatSettled || partial || heldShown)) ? '' : modeReading ? esc(agoText(modeReading.at)) : 'Press measure on the meter'}</p>
-   <button class="primary" id="saveHero" ${modeReading ? '' : 'disabled'} style="width:100%;min-height:56px">Save to project</button>
-   ${repeatCard}
-   ${groupCard}
-   <button id="bRoom" style="width:100%;min-height:56px;margin:.6rem 0">${esc(roomBtn)}</button>
-   <h2>Recent</h2>
-   ${rows ? `<ul class="list">${rows}</ul>` : '<p class="empty">No shots yet. Connect the S50 and press measure, then save the number to a project.</p>'}
-   ${rows ? '<button class="danger" id="bLiveClear">Clear history</button>' : ''}`;
+   ${advanced ? advancedBody : guidedBody}`;
   liveFlash = false;
   $('#bLiveGo').onclick = () => { if (meter.state().phase === 'connected') meter.disconnect(); else meter.connect('s50'); };
   app.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { measureMode = b.dataset.mode; forceGuide = false; viewLive(); });
   $('#modeInfo')?.addEventListener('click', () => { forceGuide = true; viewLive(); });
   $('#guideDismiss')?.addEventListener('click', () => { markModeSeen(measureMode, localStorage); forceGuide = false; viewLive(); });
   $('#saveHero')?.addEventListener('click', () => { if (modeReading) saveLiveRow(modeReading.id); });
-  $('#bRoom').onclick = () => { location.hash = '#/capture'; };
+  app.querySelectorAll('[data-job]').forEach(b => b.onclick = () => { activeJob = createJob(b.dataset.job); viewLive(); });
+  $('#jobQuick')?.addEventListener('click', () => { activeJob = createJob('quick'); viewLive(); });
+  $('#jobBack')?.addEventListener('click', () => { activeJob = null; viewLive(); });
+  $('#jobRedo')?.addEventListener('click', () => { activeJob = redoShot(activeJob); viewLive(); });
+  $('#jobType')?.addEventListener('click', () => { const box = $('#jobEntry'); if (box) box.hidden = false; $('#jobLen')?.focus(); });
+  $('#jobUse')?.addEventListener('click', () => {
+    const parsed = parseLength($('#jobLen')?.value || '', unit() === 'ftin' ? 'ft' : unit());
+    if (!parsed?.meters) return toast('Type a length like 12 ft or 3.6 m');
+    activeJob = acceptShot(activeJob, parsed.meters);
+    viewLive();
+  });
+  $('#jobSave')?.addEventListener('click', () => saveJob(false));
+  $('#jobMaterials')?.addEventListener('click', () => saveJob(true));
+  $('#bRoom')?.addEventListener('click', () => { location.hash = '#/capture'; });
   $('#bLiveAll')?.addEventListener('click', () => meter.connect('all'));
-  $('#bRepeat').onchange = e => { liveRepeat = { ...liveRepeat, on: e.target.checked }; savePacked(); viewLive(); };
+  $('#bRepeat')?.addEventListener('change', e => { liveRepeat = { ...liveRepeat, on: e.target.checked }; savePacked(); viewLive(); });
   $('#bRepReset')?.addEventListener('click', () => { liveRepeat = { ...liveRepeat, shots: [], checked: false }; savePacked(); viewLive(); });
   $('#bRepKeep')?.addEventListener('click', () => { liveRepeat = { ...liveRepeat, checked: true }; savePacked(); viewLive(); });
   $('#bRepReshoot')?.addEventListener('click', () => { liveRepeat = { ...liveRepeat, shots: [], checked: false }; savePacked(); viewLive(); });
@@ -799,6 +839,31 @@ async function saveLiveRow(id) {
   db.measurements.push(n);
   log(db, 'create', 'measurement', n.id, `S50 "${label}" ${line}`, pid);
   touch(pid); persist(); toast('Saved to project');
+  if (jobAfterSave) {
+    const hand = jobAfterSave;
+    jobAfterSave = null;
+    activeJob = null;
+    sessionStorage.setItem('ml.jobSize', JSON.stringify(hand));
+    location.hash = `#/estimate/${pid}`;
+  }
+}
+function offerJobShot(meters) {
+  if (!activeJob || activeJob.done || !(meters > 0)) return;
+  if (/advanced=1/.test(location.hash)) return;
+  activeJob = acceptShot(activeJob, meters);
+}
+function saveJob(toMaterials) {
+  const result = activeJob?.done ? jobResult(activeJob) : null;
+  if (!result || result.error || !(result.value > 0)) return;
+  const row = {
+    id: `job_${Date.now().toString(36)}`, at: new Date().toISOString(), value: result.value, kind: result.kind,
+    checksumOk: true, final: true, modeName: result.id === 'height' ? 'pythagoras' : (result.kind === 'length' ? 'distance' : result.kind),
+    deviceName: meter.state().name, deviceId: meter.state().id, side1: result.lengthM, side2: result.widthM, side3: result.heightM,
+  };
+  liveHist = pushReading(liveHist, row);
+  savePacked();
+  jobAfterSave = toMaterials ? { lengthM: result.lengthM || null, widthM: result.widthM || null, heightM: result.heightM || null } : null;
+  saveLiveRow(row.id);
 }
 
 function commitCaptureShot(reading, now) {
@@ -1219,7 +1284,7 @@ function takeLiveDistance(row) {
     return;
   }
   const averaged = hit.reading && averagedRow(hit.reading);
-  if (averaged) liveHist = pushReading(liveHist, averaged);
+  if (averaged) { liveHist = pushReading(liveHist, averaged); offerJobShot(averaged.value); }
   liveGroup = { shots: [] };
   liveFlash = true;
   savePacked();
@@ -1245,10 +1310,10 @@ function handleMeterEvent(e) {
           }
           for (const fn of [...lengthWatchers]) { try { fn(row); } catch (err) { console.error(err); } }
         }
-        if (!capture && isRepeatableDistance(row) && (liveRepeat.on || shotsPer() > 1)) takeLiveDistance(row);
+        if (!capture && isRepeatableDistance(row) && (shotsPer() > 1 || (liveRepeat.on && !activeJob))) takeLiveDistance(row);
         else {
           const routed = routeMeterReading(row, { captureActive: !!capture && row.kind !== 'volume', history: liveHist, push: pushReading, onCapture: feedCapture });
-          if (routed.dest === 'history') { liveHist = routed.history; savePacked(); liveFlash = true; }
+          if (routed.dest === 'history') { liveHist = routed.history; savePacked(); liveFlash = true; if (row.kind === 'length' || !row.kind) offerJobShot(row.value); }
         }
       }
     }
@@ -1357,6 +1422,15 @@ function viewEstimate(projectId) {
   };
   $('#estRoom').onchange = applyRoom;
   app.querySelectorAll('input, select').forEach(el => { if (el.id !== 'estRoom') el.addEventListener('input', draw); el.addEventListener('change', draw); });
+  try {
+    const preset = JSON.parse(sessionStorage.getItem('ml.jobSize') || 'null');
+    if (preset) {
+      sessionStorage.removeItem('ml.jobSize');
+      if (preset.lengthM) $('#eL').value = fl(preset.lengthM);
+      if (preset.widthM) $('#eW').value = fl(preset.widthM);
+      if (preset.heightM) $('#eH').value = fl(preset.heightM);
+    }
+  } catch { /* ignore a bad handoff */ }
   draw();
   let lastGrok = '';
   $('#estSave').onclick = async () => {
