@@ -5,6 +5,7 @@ import { parseLength } from './units.js';
 import { closureWarning, dependentMismatches, distributeClosure, ensureTurns, presetShape, syncShape } from './shape.js';
 import { applyLaser, parseScanFile, scanLaserDelta, setUseLaser } from './scan-import.js';
 import { dropOutlier, pushDistance } from './repeat.js';
+import { icon } from './icons.js';
 import { checkPlausible } from './sanity.js';
 
 const st = { roomId: null, mode: 'draw', wall: null, floor: null, snap: true, right: true, bucket: { shots: [] }, unsub: null };
@@ -28,10 +29,10 @@ export function viewPlan(ctx, app, projectId) {
   app.innerHTML = `<div class="row no-print"><a class="btn fix" href="#/p/${projectId}">←</a><h1 style="margin:0">${esc(p.name)} · Plan</h1></div>
   <div class="row no-print"><select id="flSel">${floors.map(f => `<option ${f === st.floor ? 'selected' : ''}>${esc(f)}</option>`).join('')}<option value="__new">＋ New floor…</option></select>
    <select id="rmSel">${onFloor.map(r => `<option value="${r.id}" ${r.id === st.roomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('') || '<option value="">(no rooms)</option>'}</select>
-   <button class="primary fix" id="newRoom">＋ Room</button>
+   <button class="primary fix" id="newRoom">${icon.plus} Room</button>
    <label class="btn fix">Import scan<input id="scanFile" type="file" accept=".dxf,.json,.DXF,.JSON,application/json,application/dxf,.txt" hidden></label></div>
-  ${room ? `<div class="row no-print"><button class="chip ${st.mode === 'draw' ? 'primary' : ''}" id="mDraw">✎ Draw walls</button><button class="chip ${st.mode === 'select' ? 'primary' : ''}" id="mSel">☝ Select wall</button><button class="chip ${st.mode === 'measure' ? 'primary' : ''}" id="mMeas">◎ Measure walls</button>
-   <button class="chip" id="undoPt">↶ Point</button>${!room.closed && room.pts.length >= 3 ? '<button class="chip" id="closeRm">⬠ Close room</button>' : ''}${room.closed ? '<button class="chip" id="openRm">Reopen</button>' : ''}
+  ${room ? `<div class="row no-print"><button class="chip ${st.mode === 'draw' ? 'primary' : ''}" id="mDraw">${icon.pencil} Draw</button><button class="chip ${st.mode === 'select' ? 'primary' : ''}" id="mSel">Select</button><button class="chip ${st.mode === 'measure' ? 'primary' : ''}" id="mMeas">Measure</button>
+   <button class="chip" id="undoPt">Undo point</button>${!room.closed && room.pts.length >= 3 ? '<button class="chip" id="closeRm">Close room</button>' : ''}${room.closed ? '<button class="chip" id="openRm">Reopen</button>' : ''}
    <label class="chip" style="margin:0;color:var(--fg)"><input type="checkbox" id="right" ${st.right !== false ? 'checked' : ''} style="width:auto;min-height:0"> 90° corners</label>
    <label class="chip" style="margin:0;color:var(--fg)"><input type="checkbox" id="snap" ${st.snap ? 'checked' : ''} style="width:auto;min-height:0"> snap 10cm</label></div>` : ''}
   <div class="plan-wrap"><svg id="plan" class="plan" xmlns="http://www.w3.org/2000/svg"></svg></div>

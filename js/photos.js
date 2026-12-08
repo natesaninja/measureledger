@@ -2,6 +2,7 @@
 import { downscaleImage, pickAudioMime } from './media.js';
 import { uid } from './model.js';
 import { createDimension, dimensionCaption, dimensionGeometry, editDimension, hitDimension, moveDimension, normalizePoint, parseDimensionInput, setDimensionEnd } from './annotate.js';
+import { icon } from './icons.js';
 
 const urls = new Map();
 const urlFor = rec => { if (!rec.blob) return ''; let u = urls.get(rec.id); if (!u || u.blob !== rec.blob) { if (u) URL.revokeObjectURL(u.url); u = { blob: rec.blob, url: URL.createObjectURL(rec.blob) }; urls.set(rec.id, u); } return u.url; };
@@ -12,10 +13,10 @@ export async function mediaSection(ctx, el, { projectId, measurementId = null, c
   const all = (await ctx.media.byProject(projectId)).filter(r => (measurementId ? r.measurementId === measurementId : true)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const photos = all.filter(r => r.kind === 'photo'), audio = all.filter(r => r.kind === 'audio');
   const canRec = !!pickAudioMime() && !!navigator.mediaDevices?.getUserMedia;
-  el.innerHTML = `<div class="row no-print"><label class="btn fix" style="margin:0;color:var(--fg)">📷 Photo<input type="file" accept="image/*" capture="environment" multiple hidden data-addphoto></label>
-   ${canRec ? `<button type="button" class="fix" data-rec>🎙 Voice note</button>` : `<span class="s">Voice notes not supported in this browser</span>`}</div>
+  el.innerHTML = `<div class="row no-print"><label class="btn fix" style="margin:0;color:var(--fg)">${icon.camera} Photo<input type="file" accept="image/*" capture="environment" multiple hidden data-addphoto></label>
+   ${canRec ? `<button type="button" class="fix" data-rec>${icon.mic} Voice note</button>` : `<span class="s">Voice notes not supported in this browser</span>`}</div>
    <div class="thumbs">${photos.map(p => `<figure class="thumb"><img src="${urlFor(p)}" alt="${esc(p.name || 'photo')}" data-open="${p.id}" loading="lazy">${p.annotations?.length ? `<span class="badge">${p.annotations.length}</span>` : ''}<figcaption>${esc(measLabel(ctx, p) || p.name || '')}</figcaption></figure>`).join('')}</div>
-   ${audio.map(a => `<div class="row audio"><audio controls preload="none" src="${urlFor(a)}"></audio><span class="s fix">${a.createdAt.slice(0, 16).replace('T', ' ')}${!measurementId && a.measurementId ? ' · ' + esc(measLabel(ctx, a)) : ''}</span><button type="button" class="chip danger fix" data-delaudio="${a.id}">✕</button></div>`).join('')}
+   ${audio.map(a => `<div class="row audio"><audio controls preload="none" src="${urlFor(a)}"></audio><span class="s fix">${a.createdAt.slice(0, 16).replace('T', ' ')}${!measurementId && a.measurementId ? ' · ' + esc(measLabel(ctx, a)) : ''}</span><button type="button" class="chip danger fix" data-delaudio="${a.id}" aria-label="Delete">${icon.close}</button></div>`).join('')}
    ${!photos.length && !audio.length && !compact ? '<p class="s">No photos or voice notes yet.</p>' : ''}`;
   const refresh = () => mediaSection(ctx, el, { projectId, measurementId, compact });
   el.querySelector('[data-addphoto]').onchange = async e => {
