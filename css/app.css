@@ -121,6 +121,8 @@ main { max-width: 860px; margin: 0 auto; padding: var(--s4) var(--s4) calc(5.5re
 .job { min-height: 132px; width: 100%; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; text-align: left; padding: var(--s3); gap: 2px }
 .job .diagram { height: 48px; margin: 0 0 4px }
 .job-title { font-weight: 700; font-size: 1.02rem; letter-spacing: -.02em }
+.trim-map { width: 100%; height: auto; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); margin: var(--s3) 0 }
+.trim-choices { display: grid; gap: var(--s2); margin: var(--s3) 0 }
 .step-kicker { margin: var(--s3) 0 0; color: var(--mut); font-weight: 650; font-size: .85rem }
 .step-prompt, .result-line { font-size: 1.35rem; font-weight: 650; letter-spacing: -.03em; line-height: 1.25; margin: var(--s2) 0 var(--s3) }
 .onboard {

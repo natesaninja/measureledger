@@ -124,7 +124,7 @@ Opening `index.html` via `file://` will not work. ES modules and the service wor
 
 Push to a repository, then Settings → Pages → deploy from branch `main`, folder `/`. Paths are relative, so the app works under `/<repo>/`. Serve it with https if a phone should use Bluetooth; an `http://192.168…` address is not a secure context.
 
-On every release, bump `APP_VERSION` in `js/version.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.22`, derived from that constant. Decimal feet show three places, including trailing zeros (`4.100 ft`), the same way the S50 screen does. Feet-and-inches and metric lengths are unchanged. DXF coordinates stay at full precision.
+On every release, bump `APP_VERSION` in `js/version.js` so installed copies pick up the new files. The current cache name is `measureledger-v0.2.23`, derived from that constant. Decimal feet show three places, including trailing zeros (`4.100 ft`), the same way the S50 screen does. Feet-and-inches and metric lengths are unchanged. DXF coordinates stay at full precision.
 
 ## Releases
 
