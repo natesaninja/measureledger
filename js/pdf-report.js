@@ -4,6 +4,7 @@ import { formatArea, formatLength } from './units.js';
 import { estimateRoom } from './estimate.js';
 import { anchorDownloadWorks } from './ble.js';
 import { jpegInfo, pdfLiteral, PdfDoc } from './pdf-doc.js';
+import { diagramSegments, formatSixteenth } from './trim.js';
 
 export function reportSettings(settings) {
   const r = settings?.report || {};
@@ -252,6 +253,11 @@ export function buildReportModel({
   }), { paintGallons: 0, drywallSheets: 0, flooringM2: 0, trimM: 0 });
   const loose = (photos || []).filter(ph => ph?.jpeg && !roomSections.some(r => r.photos.some(p => p.jpeg === ph.jpeg)));
   if (loose.length) sections.push({ kind: 'photos', photos: loose.map(ph => ({ caption: ph.caption || 'Photo', jpeg: ph.jpeg })) });
+  for (const calc of calcs || []) {
+    if (calc?.type === 'trim' && calc.detail?.plan?.pieces) {
+      sections.push({ kind: 'trim', title: calc.title || 'Trim', plan: calc.detail.plan });
+    }
+  }
   sections.push({
     kind: 'summary',
     totals,
@@ -378,6 +384,91 @@ function drawPhotos(doc, photos) {
   }
 }
 
+const TRIM_NAME = { base: 'Baseboard', shoe: 'Shoe', crown: 'Crown', casing: 'Casing' };
+const CORNER_WORD = { inside: 'in', outside: 'out', stop: 'stop' };
+const GAP_WORD = { door: 'door', window: 'window', gap: 'gap' };
+
+function drawTrim(doc, section) {
+  const plan = section.plan || {};
+  doc.text(section.title || plan.roomName || 'Trim', 16, { bold: true });
+  doc.paragraph('Lengths are to the nearest 1/16 inch. Inside corners can be coped instead of mitered.', 10);
+  for (const [key, prof] of Object.entries(plan.profiles || {})) {
+    const waste = plan.wasteOn ? ` With 10% waste, ${formatSixteenth(prof.withWasteM)}.` : '';
+    doc.paragraph(`${TRIM_NAME[key] || key}: ${formatSixteenth(prof.netM)}.${waste} Buy ${prof.sticks} board${prof.sticks === 1 ? '' : 's'} of ${plan.stockFt} ft.`, 11);
+  }
+  drawTrimMap(doc, plan);
+  doc.text('Cut list', 12, { bold: true });
+  for (const p of plan.pieces || []) {
+    doc.paragraph(`${p.id} ${p.typeLabel} ${p.lengthText}. ${p.start.label} to ${p.end.label}.${p.jog ? ' Short piece.' : ''}`, 10);
+  }
+  doc.text('Boards', 12, { bold: true });
+  for (const [key, prof] of Object.entries(plan.profiles || {})) {
+    prof.packed.forEach((stick, i) => {
+      const left = stick.over ? 'longer than one board' : `left over ${formatSixteenth(Math.max(0, stick.leftoverM))}`;
+      doc.paragraph(`${TRIM_NAME[key] || key} board ${i + 1}: ${stick.cuts.map(c => `${c.id} ${c.lengthText}`).join(', ')}. ${left}.`, 10);
+    });
+  }
+}
+
+function drawTrimMap(doc, plan) {
+  const segs = diagramSegments(plan.layout?.segments || []);
+  if (!segs.length) return;
+  const boxH = 160;
+  doc.need(boxH + 20);
+  const top = doc.y;
+  const bottom = top - boxH;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const s of segs) {
+    minX = Math.min(minX, s.x1, s.x2); maxX = Math.max(maxX, s.x1, s.x2);
+    minY = Math.min(minY, s.y1, s.y2); maxY = Math.max(maxY, s.y1, s.y2);
+  }
+  const spanX = Math.max(maxX - minX, 0.05);
+  const spanY = Math.max(maxY - minY, 0.05);
+  const boxW = doc.w - doc.margin * 2;
+  const scale = Math.min((boxW - 36) / spanX, (boxH - 28) / spanY);
+  const usedW = spanX * scale;
+  const usedH = spanY * scale;
+  const ox = doc.margin + (boxW - usedW) / 2;
+  const oy = bottom + (boxH - usedH) / 2;
+  const map = (x, y) => ({ x: ox + (x - minX) * scale, y: oy + (maxY - y) * scale });
+  const ids = (wallIndex, side) => (plan.pieces || [])
+    .filter(p => p.wallIndex === wallIndex && p.type !== 'casing' && (side === 'any' || p.side === side || p.side === 'full'))
+    .map(p => p.id).join(' ');
+  const label = (x, y, text) => {
+    if (!text) return;
+    doc.cur.ops.push(`BT /F1 8 Tf 0 0 0 rg ${x.toFixed(2)} ${(y + 3).toFixed(2)} Td (${pdfLiteral(text)}) Tj ET`);
+  };
+  for (const seg of segs) {
+    const a = map(seg.x1, seg.y1);
+    const b = map(seg.x2, seg.y2);
+    const opening = plan.openings?.[seg.wallIndex];
+    const part = (t0, t1, dashed) => {
+      const x1 = a.x + (b.x - a.x) * t0;
+      const y1 = a.y + (b.y - a.y) * t0;
+      const x2 = a.x + (b.x - a.x) * t1;
+      const y2 = a.y + (b.y - a.y) * t1;
+      doc.line(x1, y1, x2, y2, dashed ? 1 : 1.4, dashed);
+      return { x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
+    };
+    if (opening && opening.widthM > 0 && opening.widthM < seg.lengthM) {
+      const half = (opening.widthM / seg.lengthM) / 2;
+      const left = part(0, 0.5 - half, false);
+      label(left.x, left.y, ids(seg.wallIndex, 'left'));
+      const gap = part(0.5 - half, 0.5 + half, true);
+      label(gap.x, gap.y - 10, GAP_WORD[opening.kind] || 'gap');
+      const right = part(0.5 + half, 1, false);
+      label(right.x, right.y, ids(seg.wallIndex, 'right'));
+    } else {
+      const mid = part(0, 1, false);
+      label(mid.x, mid.y, ids(seg.wallIndex, 'any'));
+    }
+    const end = map(seg.x2, seg.y2);
+    label(end.x, end.y - 12, CORNER_WORD[seg.corner] || '');
+  }
+  doc.y = bottom - 4;
+  doc.text(plan.layout?.closed ? 'Diagram, not to scale. in / out / stop are words.' : 'Diagram, not to scale. These walls did not close. in / out / stop are words.', 9);
+}
+
 /** Build the PDF bytes for a report model. */
 export function renderReportPdf(model) {
   const doc = new PdfDoc(model.pageSize || 'letter');
@@ -428,6 +519,11 @@ export function renderReportPdf(model) {
       doc.newPage();
       doc.text('Photos', 16, { bold: true });
       drawPhotos(doc, section.photos);
+      continue;
+    }
+    if (section.kind === 'trim') {
+      doc.newPage();
+      drawTrim(doc, section);
       continue;
     }
     if (section.kind === 'summary') {

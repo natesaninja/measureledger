@@ -3,15 +3,15 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { APP_VERSION, CACHE_NAME, appVersionLabel, updateHint } from '../js/version.js';
 test('service worker precaches every JS module and asset, and they exist', () => {
   const sw = readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
-  assert.equal(APP_VERSION, '0.2.22');
+  assert.equal(APP_VERSION, '0.2.23');
   assert.equal(CACHE_NAME, `measureledger-v${APP_VERSION}`);
   assert.equal(appVersionLabel(), `MeasureLedger v${APP_VERSION}`);
   assert.match(sw, /import \{ CACHE_NAME as CACHE \} from '\.\/js\/version\.js'/);
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.version, APP_VERSION);
   assert.equal(updateHint(APP_VERSION, [CACHE_NAME]), '');
-  assert.match(updateHint(APP_VERSION, ['measureledger-v0.2.21']), /cached v0\.2\.21/);
-  assert.match(updateHint(APP_VERSION, ['measureledger-v0.2.21']), /Reload to use v0\.2\.22/);
+  assert.match(updateHint(APP_VERSION, ['measureledger-v0.2.22']), /cached v0\.2\.22/);
+  assert.match(updateHint(APP_VERSION, ['measureledger-v0.2.22']), /Reload to use v0\.2\.23/);
   const assets = [...sw.matchAll(/'\.\/([^']*)'/g)].map(m => m[1]).filter(Boolean);
   for (const f of readdirSync(new URL('../js/', import.meta.url))) assert.ok(assets.includes('js/' + f), 'not precached: ' + f);
   for (const a of assets) assert.ok(existsSync(new URL('../' + a, import.meta.url)), 'missing: ' + a);

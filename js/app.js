@@ -15,6 +15,7 @@ import { APP_VERSION, appVersionLabel, updateHint } from './version.js';
 import { icon } from './icons.js';
 import { finishOnboarding, loadLastMeter, markModeSeen, matchesMode, modeById, modeNeedsIntro, MODES as METER_MODES, onboardingDone, rememberMeter, tabFor } from './guide.js';
 import { acceptShot, createJob, JOBS, jobById, jobResult, jobSentences, jobStep, redoShot } from './jobs.js';
+import { beginWalk, createTrim, formatSixteenth, trimChoose, trimEdit, trimMapSvg, trimPlan, trimPrompt, trimRedo, trimShot, trimWaiting } from './trim.js';
 import { toCSV, parseImport } from './csv.js';
 import { estimateRoom, DOOR_W_M, DOOR_H_M, WINDOW_W_M, WINDOW_H_M, DEFAULT_COATS, DEFAULT_COVERAGE_SQFT, DEFAULT_WASTE, TILE_WASTE } from './estimate.js';
 import { askGrok, clearGrokKey, grokBrief, loadGrokKey, saveGrokKey } from './grok.js';
@@ -193,6 +194,7 @@ function viewProject(id) {
   app.innerHTML = `<div class="row"><h1>${esc(p.name)}</h1><button class="star fix ${p.favorite ? 'on' : ''}" id="pfav" aria-label="Favorite">${icon.star}</button></div>
   ${p.description ? `<p class="s">${esc(p.description)}</p>` : ''}
   <div class="row no-print"><button class="primary" id="add">${icon.plus} Add</button><button id="imp">Paste / CSV</button><button id="roomCap">Measure a room</button><button id="est">Materials</button><button id="pdf">PDF report</button><button id="more">More</button></div>
+  ${trimCards(id)}
   ${db.rooms.some(r => r.projectId === id && r.capture) ? `<p class="s">Captured rooms: ${db.rooms.filter(r => r.projectId === id && r.capture).map(r => `<a href="#/capture?room=${r.id}">${esc(r.name)}</a>`).join(' · ')}</p>` : ''}
   <nav class="tabs no-print">${[['m', `Readings (${all.length})`], ['plan', `Plan (${nRooms})`], ['ph', 'Photos & voice'], ['form', 'Form'], ['calc', 'Calcs']].map(([k, l]) => `<button class="chip ${k === tab ? 'primary' : ''}" data-tab="${k}">${l}</button>`).join('')}</nav>
   <div id="tabBody">${tab === 'm' ? `${filterBar(f, tags)}<div id="mlist"></div>` : ''}</div><button class="primary fab" id="fab" aria-label="Add measurement">${icon.plus}</button>`;
@@ -204,13 +206,15 @@ function viewProject(id) {
   $('#imp').onclick = () => importDlg(id);
   $('#pfav').onclick = () => { p.favorite = !p.favorite; persist(); render(); };
   $('#more').onclick = () => projectMenu(p);
+  app.querySelectorAll('[data-open-trim]').forEach(b => b.onclick = () => openTrim(b.dataset.openTrim));
   const body = $('#tabBody');
   if (tab === 'ph') { import('./photos.js').then(m => m.mediaSection(ctx, body, { projectId: id })); return; }
   if (tab === 'form') return formTab(p, body);
   if (tab === 'calc') {
     const cs = db.calcs.filter(c => c.projectId === id);
-    body.innerHTML = cs.length ? `<ul class="list">${cs.map(c => `<li class="item"><div class="main"><div class="t">${esc(c.title)}</div><div class="s">${esc(Object.entries(c.inputs).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(' · '))} · ${c.at.slice(0, 10)}</div></div><div class="val" style="font-size:1rem;white-space:normal">${esc(c.result)}</div><button class="chip danger fix" data-delc="${c.id}">✕</button></li>`).join('')}</ul>` : '<p class="empty">No saved calculations. Use Calc → “Save to project”.</p>';
+    body.innerHTML = cs.length ? `<ul class="list">${cs.map(c => `<li class="item"><div class="main"><div class="t">${esc(c.title)}</div><div class="s">${esc(Object.entries(c.inputs || {}).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(' · '))} · ${c.at.slice(0, 10)}</div></div><div class="val" style="font-size:1rem;white-space:normal">${esc(c.result)}</div>${c.type === 'trim' ? `<button class="chip" data-open-trim="${c.id}">Open</button>` : ''}<button class="chip danger fix" data-delc="${c.id}">✕</button></li>`).join('')}</ul>` : '<p class="empty">No saved calculations. Use Calc → “Save to project”.</p>';
     body.querySelectorAll('[data-delc]').forEach(b => b.onclick = () => { db.calcs = db.calcs.filter(c => c.id !== b.dataset.delc); persist(); render(); });
+    body.querySelectorAll('[data-open-trim]').forEach(b => b.onclick = () => openTrim(b.dataset.openTrim));
     return;
   }
   const list = () => {
@@ -607,6 +611,7 @@ let liveAgoTimer = 0;
 let measureMode = 'distance';
 let forceGuide = false;
 let activeJob = null;
+let activeTrim = null;
 let jobAfterSave = null;
 const bleLog = [];
 let lastLabReading = null;
@@ -640,6 +645,137 @@ function averagedRow(reading) {
   if (!row) return null;
   if (reading.shots?.length > 1) { row.shots = reading.shots; row.spread = reading.spread ?? null; }
   return row;
+}
+function trimCards(projectId) {
+  const rows = db.calcs.filter(c => c.projectId === projectId && c.type === 'trim');
+  if (!rows.length) return '';
+  return `<div class="card">${rows.map(c => `<p><b>${esc(c.title)}</b></p><p class="s">${esc(c.result)}</p><button type="button" data-open-trim="${c.id}">Open trim plan</button>`).join('')}</div>`;
+}
+function openTrim(id) {
+  const calc = db.calcs.find(c => c.id === id);
+  const state = calc?.detail?.state;
+  if (!state) return;
+  activeJob = null;
+  activeTrim = { ...state, history: [], calcId: calc.id, projectId: calc.projectId };
+  if (isMeasureHash()) viewLive();
+  else location.hash = '#/measure';
+}
+function wallBlurb(w, i) {
+  const name = w.jog ? 'Jog, step, or return' : `Wall ${i + 1}`;
+  const corner = w.corner === 'stop' ? 'stops at tub or shower' : `${w.corner} corner`;
+  const open = w.opening ? `, ${w.opening.kind} ${formatSixteenth(w.opening.widthM)}` : '';
+  return `${name}: ${formatSixteenth(w.lengthM)}, ${corner}${open}`;
+}
+function trimBody(trim) {
+  if (trim.phase === 'setup') {
+    return `<h1>Trim</h1>
+      <p class="help">Walk the room once, clockwise from the door. You will get every cut and a map.</p>
+      <label>Room name</label><input id="trimName" value="${esc(trim.roomName)}">
+      <label><input type="checkbox" id="trimBase" checked> Baseboard</label>
+      <label><input type="checkbox" id="trimDoor"> Door casing</label>
+      <label><input type="checkbox" id="trimWindow"> Window casing</label>
+      <label><input type="checkbox" id="trimShoe"> Shoe or quarter-round</label>
+      <label><input type="checkbox" id="trimCrown"> Crown</label>
+      <label>Board length</label><select id="trimStock"><option value="8">8 ft</option><option value="12">12 ft</option><option value="16" selected>16 ft</option></select>
+      <label><input type="checkbox" id="trimWaste" checked> Add 10% for cuts and mistakes</label>
+      <label>Reveal</label><input id="trimReveal" value="3/16 in">
+      <label>Casing width</label><input id="trimCasing" value="2.25 in">
+      <button type="button" class="primary" id="trimStart" style="width:100%;min-height:56px">Start at the door</button>
+      <button type="button" id="trimCancel">Choose something else</button>`;
+  }
+  if (trim.phase === 'done') return trimResult(trim);
+  const step = trimPrompt(trim);
+  const choices = (step.choices || []).map((c, i) => `<button type="button" class="${i === 0 ? 'primary' : ''}" data-trim-choice="${c.id}" style="width:100%;min-height:48px">${esc(c.label)}</button>`).join('');
+  const entry = step.waiting ? `<button type="button" id="trimType">Type the number</button><div id="trimEntry" hidden><label>Type what you measured</label><input id="trimLen" inputmode="decimal" placeholder="12 ft or 4 in"><button type="button" class="primary" id="trimUse">Use this number</button></div>` : '';
+  const soFar = trim.walls.length ? `<ul class="list">${trim.walls.map((w, i) => `<li class="item"><div class="main"><div class="t">${esc(wallBlurb(w, i))}</div></div></li>`).join('')}</ul>` : '';
+  return `<p class="step-kicker">${esc(step.kicker)}</p><h1>Trim</h1><p class="step-prompt">${esc(step.prompt)}</p><p class="help">${esc(step.hint)}</p><div class="trim-choices">${choices}</div>${entry}${soFar}<div class="row"><button type="button" id="trimRedo">Redo</button><button type="button" id="trimCancel">Choose something else</button></div>`;
+}
+function trimResult(trim) {
+  const plan = trimPlan(trim);
+  const names = { base: 'Baseboard', shoe: 'Shoe', crown: 'Crown', casing: 'Casing' };
+  const lines = Object.entries(plan.profiles).map(([k, p]) => {
+    const waste = plan.wasteOn ? ` With 10% waste, ${formatSixteenth(p.withWasteM)}.` : '';
+    const extra = p.extraForWaste ? ` Buy ${p.extraForWaste} extra so the waste is covered.` : '';
+    return `${names[k]} is ${formatSixteenth(p.netM)}.${waste} Buy ${p.sticks} board${p.sticks === 1 ? '' : 's'} of ${plan.stockFt} ft.${extra}`;
+  });
+  if (!lines.length) lines.push('No trim was selected. Go back and check baseboard or casing.');
+  const cuts = plan.pieces.map(p => `<li class="item"><div class="main"><div class="t">${esc(p.id)} · ${esc(p.lengthText)}</div><div class="s">${esc(p.typeLabel)}${p.jog ? ' · short piece' : ''} · ${esc(p.start.label)} to ${esc(p.end.label)}</div></div></li>`).join('');
+  const boards = Object.entries(plan.profiles).flatMap(([k, p]) => p.packed.map((s, i) => {
+    const left = s.over ? 'longer than one board' : `left over ${formatSixteenth(Math.max(0, s.leftoverM))}`;
+    return `<li class="item"><div class="main"><div class="t">${esc(names[k])} board ${i + 1}</div><div class="s">${esc(s.cuts.map(c => c.id).join(', '))} · ${esc(left)}</div></div></li>`;
+  })).join('');
+  const cope = plan.pieces.some(p => p.start.kind === 'miter-in' || p.end.kind === 'miter-in');
+  return `<h1>${esc(trim.roomName)}</h1>${lines.map(l => `<p class="result-line">${esc(l)}</p>`).join('')}${trimMapSvg(plan)}${cope ? '<p class="help">Inside corners are 45° miters. You can cope one piece and leave the other square.</p>' : ''}<h2>Every cut</h2>${cuts ? `<ul class="list">${cuts}</ul>` : ''}<h2>Boards</h2>${boards ? `<ul class="list">${boards}</ul>` : ''}<button type="button" class="primary" id="trimSave" style="width:100%;min-height:56px">Save to project</button><button type="button" id="trimEdit" style="width:100%">Change these walls</button><button type="button" id="trimCancel">Measure something else</button>`;
+}
+function bindTrim() {
+  app.querySelectorAll('[data-open-trim]').forEach(b => b.onclick = () => openTrim(b.dataset.openTrim));
+  $('#jobTrim')?.addEventListener('click', () => { activeJob = null; activeTrim = createTrim(); viewLive(); });
+  $('#trimCancel')?.addEventListener('click', () => { activeTrim = null; viewLive(); });
+  $('#trimStart')?.addEventListener('click', () => {
+    const reveal = parseLength($('#trimReveal')?.value || '', 'in');
+    const casing = parseLength($('#trimCasing')?.value || '', 'in');
+    activeTrim = beginWalk(activeTrim, {
+      roomName: $('#trimName')?.value.trim() || 'Basement bathroom',
+      types: {
+        base: !!$('#trimBase')?.checked,
+        door: !!$('#trimDoor')?.checked,
+        window: !!$('#trimWindow')?.checked,
+        shoe: !!$('#trimShoe')?.checked,
+        crown: !!$('#trimCrown')?.checked,
+      },
+      stockFt: Number($('#trimStock')?.value) || 16,
+      wasteOn: !!$('#trimWaste')?.checked,
+      revealM: reveal?.meters || undefined,
+      casingM: casing?.meters || undefined,
+    });
+    viewLive();
+  });
+  app.querySelectorAll('[data-trim-choice]').forEach(b => b.onclick = () => { activeTrim = trimChoose(activeTrim, b.dataset.trimChoice); viewLive(); });
+  $('#trimType')?.addEventListener('click', () => { const box = $('#trimEntry'); if (box) box.hidden = false; $('#trimLen')?.focus(); });
+  $('#trimUse')?.addEventListener('click', () => {
+    const parsed = parseLength($('#trimLen')?.value || '', unit() === 'ftin' ? 'ft' : unit());
+    if (!parsed?.meters) return toast('Type a length like 12 ft or 4 in');
+    activeTrim = trimShot(activeTrim, parsed.meters);
+    viewLive();
+  });
+  $('#trimRedo')?.addEventListener('click', () => { activeTrim = trimRedo(activeTrim); viewLive(); });
+  $('#trimEdit')?.addEventListener('click', () => { activeTrim = trimEdit(activeTrim); viewLive(); });
+  $('#trimSave')?.addEventListener('click', () => saveTrim());
+}
+async function saveTrim() {
+  const plan = activeTrim ? trimPlan(activeTrim) : null;
+  if (!plan) return;
+  const projects = db.projects.filter(p => !p.archived);
+  const res = await modal('Save trim plan', `<p>${esc(plan.roomName)}</p>
+    <label>Project</label><select name="pid"><option value="">New project…</option>${projects.map(p => `<option value="${p.id}" ${p.id === activeTrim.projectId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+    <label>New project name</label><input name="pname" value="${esc(plan.roomName)}">`, [{ v: 'ok', label: 'Save', cls: 'primary' }]);
+  if (!res || res.action !== 'ok') return;
+  let pid = res.data.get('pid');
+  if (!pid) {
+    const p = newProject({ name: res.data.get('pname').trim() || plan.roomName });
+    db.projects.push(p); pid = p.id;
+    log(db, 'create', 'project', p.id, `Created project "${p.name}"`, p.id);
+  }
+  const { history, calcId, ...state } = activeTrim;
+  state.projectId = pid;
+  const names = { base: 'Baseboard', shoe: 'Shoe', crown: 'Crown', casing: 'Casing' };
+  const result = Object.entries(plan.profiles).map(([k, p]) => `${names[k]} ${formatSixteenth(p.netM)}, ${p.sticks}×${plan.stockFt} ft`).join(' · ') || 'Trim plan';
+  const detail = { state, plan };
+  const existing = calcId && db.calcs.find(c => c.id === calcId);
+  if (existing) {
+    existing.title = `${state.roomName} trim`;
+    existing.projectId = pid;
+    existing.result = result;
+    existing.detail = detail;
+    existing.at = now();
+  } else {
+    const row = { id: uid(), type: 'trim', title: `${state.roomName} trim`, projectId: pid, inputs: {}, result, detail, at: now() };
+    db.calcs.push(row);
+    activeTrim = { ...activeTrim, calcId: row.id };
+  }
+  activeTrim.projectId = pid;
+  log(db, 'create', 'calc', activeTrim.calcId || '', `Trim plan "${state.roomName}"`, pid);
+  touch(pid); persist(); toast('Trim plan saved');
 }
 function viewLive() {
   const latest = liveHist.readings[0];
@@ -686,8 +822,9 @@ function viewLive() {
     area: m2 => formatArea(m2, unit(), disp()),
     volume: m3 => formatVolume(m3, unit(), disp()),
   }).join(' ');
+  const trimTile = `<button type="button" class="job" id="jobTrim"><svg class="diagram" viewBox="0 0 240 88" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><path d="M36 64 H128 V36 H200"/><path d="M128 64 V50 H152 V64"/></svg><span class="job-title">Trim / baseboard</span><span class="s">Every cut, and a map of the room.</span></button>`;
   const chooser = `<h2 style="text-transform:none;letter-spacing:-.02em;font-size:1.25rem;color:var(--fg)">What are you measuring?</h2>
-   <div class="job-grid">${JOBS.filter(j => j.id !== 'quick').map(j => `<button type="button" class="job" data-job="${j.id}">${j.diagram}<span class="job-title">${esc(j.title)}</span><span class="s">${esc(j.blurb)}</span></button>`).join('')}</div>
+   <div class="job-grid">${JOBS.filter(j => j.id !== 'quick').map(j => `<button type="button" class="job" data-job="${j.id}">${j.diagram}<span class="job-title">${esc(j.title)}</span><span class="s">${esc(j.blurb)}</span></button>`).join('')}${trimTile}</div>
    <button type="button" id="jobQuick">Quick measure</button>
    <p class="s"><a href="#/measure?advanced=1">Advanced measure</a></p>`;
   const step = activeJob && jobStep(activeJob);
@@ -708,7 +845,7 @@ function viewLive() {
    <h2>Recent</h2>
    ${rows ? `<ul class="list">${rows}</ul>` : '<p class="empty">No shots yet. Pick Wall or length, connect the meter, and press its button.</p>'}
    ${rows ? '<button class="danger" id="bLiveClear">Clear history</button>' : ''}`;
-  const guidedBody = activeJob?.done ? resultCard : activeJob ? stepCard : chooser;
+  const guidedBody = activeTrim ? trimBody(activeTrim) : activeJob?.done ? resultCard : activeJob ? stepCard : chooser;
   app.innerHTML = `${capture ? `<p class="card banner info">A room walk-through is still open. <a href="#/capture">Resume</a></p>` : ''}
    <section class="card ble-hero" id="bleTop">
     <p class="s">Bluetooth</p>
@@ -716,7 +853,7 @@ function viewLive() {
     <span class="conn ${link.phase}" id="liveStatus">${esc(status)}</span>
     ${link.battery != null ? `<p class="s">Battery ${link.battery}%</p>` : ''}
     ${link.error ? `<p class="s bad">${esc(link.error)}</p>` : ''}
-    <button class="${link.phase === 'connected' || activeJob?.done ? '' : 'primary'} ble-go" id="bLiveGo" ${link.phase === 'connecting' ? 'disabled' : ''}>${esc(connectLabel)}</button>
+    <button class="${link.phase === 'connected' || activeJob?.done || activeTrim?.phase === 'done' ? '' : 'primary'} ble-go" id="bLiveGo" ${link.phase === 'connecting' ? 'disabled' : ''}>${esc(connectLabel)}</button>
     ${link.phase === 'disconnected' && link.error ? '<button id="bLiveAll">Show all devices</button>' : ''}
     <p class="help">${link.phase === 'connected' ? 'Press the button on your meter. The number shows up below.' : 'Turn on your S50 and tap Connect.'}</p>
     ${link.phase === 'disconnected' && link.error ? '<p class="help">Stand close to the meter. If another phone app is connected to it, close that app, then tap Connect again.</p>' : ''}
@@ -728,7 +865,8 @@ function viewLive() {
   $('#modeInfo')?.addEventListener('click', () => { forceGuide = true; viewLive(); });
   $('#guideDismiss')?.addEventListener('click', () => { markModeSeen(measureMode, localStorage); forceGuide = false; viewLive(); });
   $('#saveHero')?.addEventListener('click', () => { if (modeReading) saveLiveRow(modeReading.id); });
-  app.querySelectorAll('[data-job]').forEach(b => b.onclick = () => { activeJob = createJob(b.dataset.job); viewLive(); });
+  app.querySelectorAll('[data-job]').forEach(b => b.onclick = () => { activeTrim = null; activeJob = createJob(b.dataset.job); viewLive(); });
+  bindTrim();
   $('#jobQuick')?.addEventListener('click', () => { activeJob = createJob('quick'); viewLive(); });
   $('#jobBack')?.addEventListener('click', () => { activeJob = null; viewLive(); });
   $('#jobRedo')?.addEventListener('click', () => { activeJob = redoShot(activeJob); viewLive(); });
@@ -848,8 +986,9 @@ async function saveLiveRow(id) {
   }
 }
 function offerJobShot(meters) {
-  if (!activeJob || activeJob.done || !(meters > 0)) return;
-  if (/advanced=1/.test(location.hash)) return;
+  if (!(meters > 0) || /advanced=1/.test(location.hash)) return;
+  if (activeTrim && trimWaiting(activeTrim)) { activeTrim = trimShot(activeTrim, meters); return; }
+  if (!activeJob || activeJob.done) return;
   activeJob = acceptShot(activeJob, meters);
 }
 function saveJob(toMaterials) {
@@ -1310,7 +1449,7 @@ function handleMeterEvent(e) {
           }
           for (const fn of [...lengthWatchers]) { try { fn(row); } catch (err) { console.error(err); } }
         }
-        if (!capture && isRepeatableDistance(row) && (shotsPer() > 1 || (liveRepeat.on && !activeJob))) takeLiveDistance(row);
+        if (!capture && isRepeatableDistance(row) && (shotsPer() > 1 || (liveRepeat.on && !activeJob && !activeTrim))) takeLiveDistance(row);
         else {
           const routed = routeMeterReading(row, { captureActive: !!capture && row.kind !== 'volume', history: liveHist, push: pushReading, onCapture: feedCapture });
           if (routed.dest === 'history') { liveHist = routed.history; savePacked(); liveFlash = true; if (row.kind === 'length' || !row.kind) offerJobShot(row.value); }

@@ -108,8 +108,10 @@ export class PdfDoc {
     return this;
   }
 
-  line(x1, y1, x2, y2, width = 1.25) {
-    this.cur.ops.push(`${width} w 0 0 0 RG ${num(x1)} ${num(y1)} m ${num(x2)} ${num(y2)} l S`);
+  line(x1, y1, x2, y2, width = 1.25, dashed = false) {
+    const dash = dashed ? '[4 3] 0 d ' : '';
+    const reset = dashed ? ' [] 0 d' : '';
+    this.cur.ops.push(`${dash}${width} w 0 0 0 RG ${num(x1)} ${num(y1)} m ${num(x2)} ${num(y2)} l S${reset}`);
     return this;
   }
 
